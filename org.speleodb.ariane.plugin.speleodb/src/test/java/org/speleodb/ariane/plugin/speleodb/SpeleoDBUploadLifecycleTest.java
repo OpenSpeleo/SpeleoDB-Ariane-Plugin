@@ -227,8 +227,8 @@ class SpeleoDBUploadLifecycleTest {
         set("currentProject", project);
         Path canonical = Path.of(PATHS.SDB_PROJECT_DIR, id + PATHS.TML_FILE_EXTENSION);
         Files.createDirectories(canonical.getParent());
-        byte[] oldBytes = TestFixtures.createZipBytes(java.util.zip.ZipEntry.STORED, "old.xml");
-        byte[] savedBytes = TestFixtures.createZipBytes(java.util.zip.ZipEntry.STORED, "new.xml");
+        byte[] oldBytes = TestFixtures.surveyArchive("");
+        byte[] savedBytes = TestFixtures.surveyArchive("<SurveyData><Type>START</Type></SurveyData>");
         Files.write(canonical, oldBytes);
         Path active = Files.write(root.resolve("saved-as.tml"), savedBytes);
         if (mode.equals("missing")) {
@@ -328,8 +328,7 @@ class SpeleoDBUploadLifecycleTest {
             set(field, new javafx.scene.control.Button());
         }
         when(service.isAuthenticated()).thenReturn(true);
-        Path source = Files.write(root.resolve("reload.tml"), TestFixtures.createZipBytes(
-                java.util.zip.ZipEntry.STORED, "Data.xml"));
+        Path source = Files.write(root.resolve("reload.tml"), TestFixtures.surveyArchive(""));
         var survey = new java.util.concurrent.atomic.AtomicReference<>(mock(CaveSurveyInterface.class));
         when(plugin.getSurvey()).thenAnswer(call -> survey.get());
         doAnswer(call -> { survey.set(call.getArgument(0)); return null; }).when(plugin).setSurvey(any());

@@ -336,6 +336,14 @@ public final class SpeleoDBConstants {
         public static final String TITLE_UPLOAD_MESSAGE_REQUIRED = "Upload Message Required";
         public static final String TITLE_SUCCESS_CELEBRATION = "Upload Successful!";
         public static final String TITLE_PROJECT_NOT_SAVED = "Project Not Saved";
+        public static final String TITLE_ARIANE_SURVEY_ERROR = "Ariane cannot open this survey";
+        public static final String TITLE_ARIANE_LOAD_ERROR = "Ariane editor load error";
+        public static final String TITLE_PROJECT_OPEN_ERROR = "Project could not be opened";
+        public static final String TITLE_DOWNLOAD_ERROR = "Project download failed";
+        public static final String TITLE_IMPORT_ERROR = "Local import failed";
+        public static final String ARIANE_SURVEY_SUPPORT = "Contact contact@speleodb.org for help to fix the problem and unblock Ariane.";
+        public static final String DOWNLOAD_COMPLETED = "SpeleoDB downloaded the project successfully.";
+        public static final String BUTTON_DISMISS = "Dismiss";
         public static final String TITLE_UNSAVED_CHANGES = "Unsaved Changes";
 
         // Announcement DefaultValues
@@ -412,6 +420,7 @@ public final class SpeleoDBConstants {
                 "-fx-pref-width: -1; " +
                 "-fx-pref-height: -1;";
 
+        public static final String SURVEY_ERROR_DETAILS = "-fx-background: white; -fx-background-color: white; -fx-padding: 0;";
         public static final String MATERIAL_INFO_TITLE_STYLE =
                 "-fx-font-size: 20px; " +
                 "-fx-font-weight: bold; " +
@@ -504,7 +513,28 @@ public final class SpeleoDBConstants {
     }
 
     // ==================== ANIMATION TIMING ====================
+    public static final class TML {
+        private TML() {}
+        public static final long MAX_XML_BYTES = 1024L * 1024 * 1024;
+        public static final String SIZE_LIMIT = "The survey exceeds the plugin's %d-byte processing limit.";
+        public static final String INVALID_PROJECT_ID = "The project ID is not a valid working filename.";
+        public static final String LEGACY_ROOT = "DataSetTopo";
+        public static final String ROOT = "CaveFile";
+        public static final String DATA = "Data";
+        public static final String RECORD = "SurveyData";
+        public static final String TYPE = "Type";
+        public static final String START = "START";
+        public static final String INVALID = "Ariane cannot read the survey data in this TML.";
+        public static final String MISSING_START = "Ariane needs a start station to draw the survey map. This file has no station with Type=START.";
+        public static final String FAILED = "FAILED";
+        public static final String HOST_FAILURE = "Ariane reported that the survey could not be opened.";
+        public static final String UNCONFIRMED = "Ariane has not confirmed the load. The active survey is uncertain.";
+        public static final String BUSY = "Ariane is still processing the previous load.";
+        public static final String ALTERNATE_SUFFIX = "-alternate.tml";
+    }
+
     public static final class TIMINGS {
+        public static final int SURVEY_LOAD_TIMEOUT_SECONDS = 10;
         public static final int FADE_IN_DURATION_MILLIS = 400;
         public static final int SUCCESS_CELEBRATION_AUTO_CLOSE_SECONDS = 5;
         public static final int INFO_POPUP_DELAY_SECONDS = 3;

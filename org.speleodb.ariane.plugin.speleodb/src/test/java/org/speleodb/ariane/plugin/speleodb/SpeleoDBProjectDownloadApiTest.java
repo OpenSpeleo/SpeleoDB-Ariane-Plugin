@@ -77,7 +77,7 @@ class SpeleoDBProjectDownloadApiTest extends AbstractSpeleoDBServiceWireMockTest
     @Test
     @DisplayName("200 with binary body writes the file under PATHS.SDB_PROJECT_DIR and returns its path")
     void successWritesFileAndReturnsPath() throws Exception {
-        byte[] body = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00}; // ZIP magic prefix
+        byte[] body = TestFixtures.surveyArchive("");
         wm.stubFor(get(urlEqualTo(downloadPath))
                 .willReturn(aResponse().withStatus(200)
                         .withHeader("Content-Type", "application/octet-stream")

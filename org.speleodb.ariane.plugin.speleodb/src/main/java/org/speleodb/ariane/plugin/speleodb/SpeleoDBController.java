@@ -12,7 +12,6 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
@@ -208,6 +207,9 @@ public class SpeleoDBController implements Initializable {
 
     // Internal Controller Data
     private volatile JsonObject currentProject = null;
+    private final AtomicBoolean replacementInProgress = new AtomicBoolean();
+    private volatile JsonObject pendingOpenLock;
+    private final ArianeSurveyLoader surveyLoader = new ArianeSurveyLoader();
     private final AtomicBoolean uploadInProgress = new AtomicBoolean();
 
     // Sorting state
@@ -253,7 +255,7 @@ public class SpeleoDBController implements Initializable {
                 try {
                     // Ariane's REDRAW handler warns when the survey is empty.
                     // Check at dispatch time, including the second delayed redraw.
-                    if (!hasSurveyData()) {
+                    if (!surveyLoader.canEdit(parentPlugin) || !hasSurveyData()) {
                         return;
                     }
                     // Need to be executed twice to ensure proper REDRAW
@@ -327,7 +329,7 @@ public class SpeleoDBController implements Initializable {
         Timeline delay = createTrackedTimeline(
             new KeyFrame(Duration.millis(TIMINGS.CENTER_VIEW_DELAY_MILLIS), e -> {
                 try {
-                    if (!hasSurveyData()) {
+                    if (!surveyLoader.canEdit(parentPlugin) || !hasSurveyData()) {
                         return;
                     }
                     Button btn = findCenterViewButton();
@@ -413,42 +415,18 @@ public class SpeleoDBController implements Initializable {
         showErrorAnimation(null);
     }
 
-    /**
-     * Checks if the provided project ID is consistent with the current file and updates it if needed.
-     *
-     * @param project A JsonObject representing the project metadata.
-     */
+    /** Stamp only the survey that Ariane confirmed for this project. Runs on the FX thread. */
     private void checkAndUpdateSpeleoDBId(JsonObject project) {
-        parentPlugin.executorService.execute(() -> {
-            try {
-
-                String sdbProjectId = project.getString("id");
-
-                CaveSurveyInterface survey = parentPlugin.getSurvey();
-                if (survey != null) {
-                    String sdbMainCaveFileId = survey.getExtraData();
-
-
-                    if (sdbMainCaveFileId == null || sdbMainCaveFileId.isEmpty()) {
-                        logger.debug("Adding SpeleoDB ID: " + sdbProjectId);
-                        survey.setExtraData(sdbProjectId);
-                        return;
-                    }
-
-                    if (!sdbMainCaveFileId.equals(sdbProjectId)) {
-                        logger.info("Incoherent File ID detected.");
-                        logger.info("\t- Previous Value: " + sdbMainCaveFileId);
-                        logger.info("\t- New Value: " + sdbProjectId);
-                        survey.setExtraData(sdbProjectId);
-                        logger.info("SpeleoDB ID updated successfully.");
-                    }
-                }
-
-
-            } catch (Exception e) {
-                logger.info("Error checking/updating SpeleoDB ID: " + e.getMessage());
+        CaveSurveyInterface loaded = surveyLoader.confirmedSurvey();
+        try {
+            String id = project.getString(JSON_FIELDS.ID);
+            if (loaded != null && !id.equals(loaded.getExtraData())) {
+                loaded.setExtraData(id);
+                logger.debug("Updated the loaded survey's SpeleoDB ID: " + id);
             }
-        });
+        } catch (RuntimeException e) {
+            logger.error("Could not update the loaded survey's SpeleoDB ID", e);
+        }
     }
 
     // ===================== NETWORK ERROR DETECTION ======================= //
@@ -820,7 +798,7 @@ public class SpeleoDBController implements Initializable {
      * Installs a default uncaught exception handler to log uncaught exceptions.
      * Idempotent: will only install once.
      *
-     * IMPORTANT: This handler should ONLY log exceptions, NOT perform shutdown cleanup.
+     * Forward failures from the active Ariane load to its waiting caller.
      * The JVM shutdown hook handles cleanup when the application actually terminates.
      * Uncaught exceptions in JavaFX do not necessarily terminate the application,
      * so calling performShutdownCleanup() here would incorrectly release project locks
@@ -831,6 +809,7 @@ public class SpeleoDBController implements Initializable {
             return;
         }
         try {
+            var previousHandler = Thread.getDefaultUncaughtExceptionHandler();
             Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
                 try {
                     logger.error("Uncaught exception in thread: " + thread.getName() +
@@ -853,6 +832,13 @@ public class SpeleoDBController implements Initializable {
                     logger.error(stackTrace.toString());
                 } catch (Throwable ignored) {
                     // Logging may be unavailable during shutdown/crash
+                }
+                try {
+                    surveyLoader.hostLoadThrew(throwable);
+                } finally {
+                    if (previousHandler != null) {
+                        previousHandler.uncaughtException(thread, throwable);
+                    }
                 }
                 // NOTE: Do NOT call performShutdownCleanup() here!
                 // Uncaught exceptions don't mean the application is terminating.
@@ -939,6 +925,7 @@ public class SpeleoDBController implements Initializable {
         logger.info("JVM shutdown hook executing - starting cleanup...");
 
         try {
+            releasePendingOpenLock();
             // Release project lock if active
             if (hasActiveProjectLock()) {
                 String projectName = getCurrentProjectName();
@@ -1289,6 +1276,19 @@ public class SpeleoDBController implements Initializable {
     private void disconnectFromSpeleoDB() {
         String disconnectedInstance = speleoDBService != null ? speleoDBService.getSDBInstance() : "SpeleoDB";
 
+        if (pendingOpenLock != null) {
+            setUILoadingState(true);
+            parentPlugin.executorService.execute(() -> {
+                boolean released = releasePendingOpenLock();
+                Platform.runLater(() -> {
+                    setUILoadingState(false);
+                    if (released) {
+                        disconnectFromSpeleoDB();
+                    }
+                });
+            });
+            return;
+        }
         // Release any active project lock BEFORE logout clears the auth token
         if (hasActiveProjectLock() && speleoDBService != null) {
             String projectName = getCurrentProjectName();
@@ -1379,7 +1379,7 @@ public class SpeleoDBController implements Initializable {
         }
 
         Platform.runLater(() -> {
-            boolean busy = loading || uploadInProgress.get();
+            boolean busy = loading || replacementInProgress.get() || uploadInProgress.get();
             // Project-related controls
             projectListView.setDisable(busy);
             createNewProjectButton.setDisable(busy);
@@ -1389,8 +1389,11 @@ public class SpeleoDBController implements Initializable {
 
             serverProgressIndicator.setVisible(busy);
 
-            setProjectActionsDisabled(busy || !hasActiveProjectLock());
+            setProjectActionsDisabled(busy || !hasActiveProjectLock() || !surveyLoader.canEdit(parentPlugin));
 
+            if (connectionButton != null) {
+                connectionButton.setDisable(busy);
+            }
             // Connection controls (only if not authenticated)
             if (speleoDBService == null || !speleoDBService.isAuthenticated()) {
                 setConnectionFormEnabled(!busy);
@@ -1407,11 +1410,14 @@ public class SpeleoDBController implements Initializable {
      * and only after a successful load proceed with upload (errors handled by uploadProjectWithMessage).
      */
     private void performImportUploadAndLoad(java.io.File selectedFile, String message) throws Exception {
-        String projectId = currentProject.getString("id");
-        java.nio.file.Path target = java.nio.file.Paths.get(
-                PATHS.SDB_PROJECT_DIR + java.io.File.separator + projectId + SpeleoDBConstants.PATHS.TML_FILE_EXTENSION);
-        java.nio.file.Files.createDirectories(target.getParent());
-        java.nio.file.Files.copy(selectedFile.toPath(), target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        JsonObject project = currentProject;
+        long generation = speleoDBService.sessionGeneration();
+        CaveSurveyInterface original = parentPlugin.getSurvey();
+        String projectId = project.getString(JSON_FIELDS.ID);
+        Path target = TmlSurveyFile.destination(projectId, parentPlugin.getSurveyFile(), false);
+        try (var input = Files.newInputStream(selectedFile.toPath())) {
+            TmlSurveyFile.stage(input, target);
+        }
 
         setUILoadingState(true);
 
@@ -1419,18 +1425,19 @@ public class SpeleoDBController implements Initializable {
             // Load succeeded — update UI, then proceed with upload
             () -> {
                 Platform.runLater(() -> {
-                    String projectName = currentProject.getString("name");
+                    if (generation != speleoDBService.sessionGeneration() || !Objects.equals(project, currentProject)
+                            || !target.toFile().equals(parentPlugin.getSurveyFile())) {
+                        finishReplacement();
+                        return;
+                    }
+                    String projectName = project.getString(JSON_FIELDS.NAME);
                     logger.info("Import loaded successfully: " + projectName);
 
-                    parentPlugin.executorService.execute(() -> {
-                        if (parentPlugin.getSurvey() != null) {
-                            checkAndUpdateSpeleoDBId(currentProject);
-                        }
-                        listProjects();
-                    });
+                    checkAndUpdateSpeleoDBId(project);
+                    listProjects();
 
                     scheduleRedrawAfterMillis(TIMINGS.REDRAW_DELAY_MILLIS, true);
-                    setUILoadingState(false);
+                    finishReplacement();
 
                     uploadProjectWithMessage(message);
                 });
@@ -1439,12 +1446,10 @@ public class SpeleoDBController implements Initializable {
             (Exception e) -> {
                 logger.error("Failed to load imported file: " + getSafeErrorMessage(e));
                 Platform.runLater(() -> {
-                    showErrorAnimation("Import load failed");
-                    SpeleoDBModals.showError("Import Failed",
-                        "Could not load the imported file.\n\nError: " + getSafeErrorMessage(e));
-                    setUILoadingState(false);
+                    showSurveyFailure(e, DIALOGS.TITLE_IMPORT_ERROR, false);
+                    finishReplacement();
                 });
-            }
+            }, () -> projectContextValid(project, generation, original)
         );
     }
 
@@ -1494,6 +1499,10 @@ public class SpeleoDBController implements Initializable {
      */
     @FXML
     public void onHandleAuthentication(ActionEvent actionEvent) throws URISyntaxException, IOException, InterruptedException {
+        if (replacementInProgress.get() || surveyLoader.awaitingHost()) {
+            showErrorAnimation(SpeleoDBConstants.TML.BUSY);
+            return;
+        }
         if (speleoDBService.isAuthenticated()) {
             disconnectFromSpeleoDB();
         } else {
@@ -1825,53 +1834,51 @@ public class SpeleoDBController implements Initializable {
 
     private void openProject(JsonObject project) {
         parentPlugin.executorService.execute(() -> {
-            String projectName = project.getString("name");
-            String permissionString = project.getString("permission", "READ_ONLY");
-
-            logger.info("Clicking SpeleoDB project: " + projectName);
-
-            // Convert string permission to enum
-            // AccessLevel permission;
-            final AccessLevel permission = AccessLevel.fromString(permissionString);
-
-            logger.info("Opening project: " + projectName + " (Permission: " + permission + ")");
-
-            Boolean hasWriteAccess = false;
-
-            // Check if this is a project that can be locked (ADMIN or READ_AND_WRITE)
-            if (canAcquireLock(permission)) {
-                // Attempt to acquire lock first for writable projects
-                logger.debug("Attempting to acquire lock for project: " + projectName);
-                Boolean lockResult = acquireProjectLockWithUI(project, "project opening", true);
-
-                if (lockResult) {
-                    // Success callback: Lock acquired, download and load with write access
-                    logger.debug("Lock acquired successfully. Opening with write access.");
-
-                    Platform.runLater(() -> {
-                        showSuccessAnimation("Opening (write-mode)");
-                    });
-                    hasWriteAccess = true;
-                } else {
-                    // Failure callback: Lock acquisition failed, show red tooltip and open read-only
-                    logger.debug("Failed to acquire lock for project - opening as read-only");
-                    Platform.runLater(() -> {
-                        showErrorAnimation("Lock not available - opening read-only");
-                        showLockFailurePopup(project);
-                    });
-                }
-            } else {
-                // READ_ONLY permission - skip lock acquisition and proceed directly
-                logger.info("Opening read-only project: " + projectName);
-
+            try {
+                lockAndDownloadProject(project);
+            } catch (RuntimeException e) {
+                finishFailedOpen(project);
+                logger.error("Could not open project", e);
                 Platform.runLater(() -> {
-                    showSuccessAnimation("Opening (read-only)");
-                    showReadOnlyPermissionPopup(project);
+                    setUILoadingState(false);
+                    showSurveyFailure(e, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false);
                 });
             }
-
-            downloadAndLoadProject(project, hasWriteAccess);
         });
+    }
+
+    private void lockAndDownloadProject(JsonObject project) {
+        String projectName = project.getString(JSON_FIELDS.NAME);
+        AccessLevel permission = AccessLevel.fromString(project.getString(JSON_FIELDS.PERMISSION, AccessLevel.READ_ONLY.name()));
+        JsonObject active = currentProject;
+        boolean sameProject = active != null && active.getString(JSON_FIELDS.ID).equals(project.getString(JSON_FIELDS.ID));
+        boolean hasWriteAccess = canAcquireLock(permission) && acquireProjectLockWithUI(project, "project opening", true);
+
+        if (hasWriteAccess) {
+            if (!sameProject) {
+                pendingOpenLock = project;
+            }
+            Platform.runLater(() -> showSuccessAnimation("Opening (write-mode)"));
+        } else {
+            if (sameProject) {
+                // This permission/lock result supersedes the old write context even if the download fails.
+                currentProject = null;
+            }
+            Platform.runLater(() -> {
+                if (sameProject) {
+                    showProjectActions(project, false);
+                }
+                if (canAcquireLock(permission)) {
+                    showErrorAnimation("Lock not available - opening read-only");
+                    showLockFailurePopup(project);
+                } else {
+                    showSuccessAnimation("Opening (read-only)");
+                    showReadOnlyPermissionPopup(project);
+                }
+            });
+        }
+        logger.info("Opening project: " + projectName + " (Permission: " + permission + ")");
+        downloadAndLoadProject(project, hasWriteAccess);
     }
 
     /**
@@ -1960,11 +1967,15 @@ public class SpeleoDBController implements Initializable {
                 throw new IllegalStateException(MESSAGES.UNSAVED_PROJECT_CHANGES);
             }
             return true;
-        }, () -> showProjectActions(project, hasWriteAccess));
+        }, () -> {
+            showProjectActions(project, hasWriteAccess);
+            pendingOpenLock = null;
+            replacementInProgress.set(false);
+        }, () -> finishFailedOpen(project));
     }
 
     private void loadProject(JsonObject project, Path tmlFilepath, String projectName, boolean hasWriteAccess,
-            BooleanSupplier contextValid, Runnable onLoaded) {
+            BooleanSupplier contextValid, Runnable onLoaded, Runnable onFailure) {
         if (Files.exists(tmlFilepath)) {
             // Load the project asynchronously to keep UI responsive
             String loadingMessage = hasWriteAccess ? "Loading project file ..." : "Loading read-only project file...";
@@ -1984,121 +1995,67 @@ public class SpeleoDBController implements Initializable {
                         // Update UI first, then do background tasks
                         setUILoadingState(false);
 
-                        // Run background tasks asynchronously
-                        parentPlugin.executorService.execute(() -> {
-                            if (parentPlugin.getSurvey() != null) {
-                                checkAndUpdateSpeleoDBId(project);
-                            }
-
-                            // Refresh project listing
-                            listProjects();
-                        });
+                        checkAndUpdateSpeleoDBId(project);
+                        listProjects();
 
                         scheduleRedrawAfterMillis(SpeleoDBConstants.TIMINGS.REDRAW_DELAY_MILLIS, true);
                     });
                 },
                 // Error callback
                 (Exception e) -> {
+                    onFailure.run();
                     String errorMessage = hasWriteAccess ?
                         "Failed to load project: " + getSafeErrorMessage(e) :
                         "Failed to load read-only project: " + getSafeErrorMessage(e);
                     logger.error(errorMessage);
                     Platform.runLater(() -> {
-                        showErrorAnimation(errorMessage);
+                        showSurveyFailure(e, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false);
                         setUILoadingState(false);
                     });
                 }, contextValid);
         } else {
             logger.info("Downloaded file not found: " + tmlFilepath);
-            Platform.runLater(() -> {
-                showErrorAnimation("Failed to download project file");
-                setUILoadingState(false);
+            parentPlugin.executorService.execute(() -> {
+                onFailure.run();
+                Platform.runLater(() -> {
+                    SpeleoDBModals.showSurveyError(DIALOGS.TITLE_PROJECT_OPEN_ERROR, MESSAGES.DOWNLOAD_FAILED);
+                    setUILoadingState(false);
+                });
             });
         }
     }
 
-    /**
-     * Loads a survey file asynchronously without blocking the UI thread.
-     * Uses callbacks to handle completion instead of blocking polling loops.
-     * Mimics the original loadSurvey logic but with callbacks for better UI responsiveness.
-     *
-     * @param surveyFile the survey file to load
-     * @param onSuccess callback executed when loading succeeds
-     * @param onError callback executed when loading fails
-     */
-    private void loadSurveyAsync(File surveyFile, Runnable onSuccess, java.util.function.Consumer<Exception> onError) {
-        loadSurveyAsync(surveyFile, onSuccess, onError, () -> true);
+    private void showSurveyFailure(Exception error, String operationTitle, boolean downloaded) {
+        String detail = getSafeErrorMessage(error);
+        String title;
+        if (error instanceof TmlSurveyFile.InvalidSurvey) {
+            title = DIALOGS.TITLE_ARIANE_SURVEY_ERROR;
+            if (downloaded) {
+                detail = DIALOGS.DOWNLOAD_COMPLETED + "\n\n" + detail;
+            }
+        } else if (error instanceof ArianeSurveyLoader.HostFailure) {
+            title = DIALOGS.TITLE_ARIANE_LOAD_ERROR;
+        } else {
+            // The unsaved-changes guard already displayed its own modal.
+            if (!MESSAGES.UNSAVED_PROJECT_CHANGES.equals(detail)) {
+                SpeleoDBModals.showSurveyError(operationTitle, detail);
+            }
+            return;
+        }
+        SpeleoDBModals.showSurveyError(title, detail + "\n\n" + DIALOGS.ARIANE_SURVEY_SUPPORT);
     }
 
     private void loadSurveyAsync(File surveyFile, Runnable onSuccess, java.util.function.Consumer<Exception> onError,
             BooleanSupplier contextValid) {
-        // Execute entirely in background to avoid blocking UI
         parentPlugin.executorService.execute(() -> {
-            CompletableFuture<Void> dispatched = new CompletableFuture<>();
             try {
-                // Set up survey loading on JavaFX thread (same as original loadSurvey)
-                final java.util.concurrent.atomic.AtomicBoolean loadingLock = new java.util.concurrent.atomic.AtomicBoolean(false);
-
-                Platform.runLater(() -> {
-                    if (dispatched.isDone()) {
-                        return;
-                    }
-                    try {
-                        if (!contextValid.getAsBoolean()) {
-                            throw new IllegalStateException(MESSAGES.RELOAD_CONTEXT_CHANGED);
-                        }
-                        loadingLock.set(true);
-                        parentPlugin.setSurvey(null);
-                        parentPlugin.setSurveyFile(surveyFile);
-                        parentPlugin.getCommandProperty().set(DataServerCommands.LOAD.name());
-                        dispatched.complete(null);
-                    } catch (Exception e) {
-                        dispatched.completeExceptionally(e);
-                    }
-                });
-                // Do not inspect the previous survey or report success before LOAD dispatch.
-                dispatched.get(TIMINGS.FILE_STABILITY_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
-
-                // Wait for the survey to be loaded (polling with timeout) - same logic as original
-                var start = java.time.LocalDateTime.now(ZoneId.systemDefault());
-                final int TIMEOUT = 10000; // 10 seconds timeout
-
-                while (loadingLock.get() && java.time.Duration.between(start, java.time.LocalDateTime.now(ZoneId.systemDefault())).toMillis() < TIMEOUT) {
-                    try {
-                        Thread.sleep(50); // Same 50ms interval as original
-
-                        // Check if survey was set (this clears the lock in original setSurvey method)
-                        if (parentPlugin.getSurvey() != null) {
-                            loadingLock.set(false); // Survey loaded successfully
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        logger.warn("Survey loading interrupted");
-                        onError.accept(new Exception("Survey loading was interrupted"));
-                        return;
-                    }
-                }
-
-                // Check results (same as original)
-                if (loadingLock.get()) {
-                    logger.error("Timeout while loading survey: " + surveyFile.getName());
-                    loadingLock.set(false); // Reset lock on timeout
-                    onError.accept(new Exception("Timeout while loading survey file"));
-                } else {
-                    logger.info("Survey loaded successfully: " + surveyFile.getName());
-                    onSuccess.run();
-                }
-
+                surveyLoader.load(parentPlugin, surveyFile, contextValid);
             } catch (Exception e) {
-                if (e instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
-                // Unexpected error during setup
-                logger.error("Error setting up survey loading: " + e.getMessage());
+                logger.error("Survey load failed for " + surveyFile.getName(), e);
                 onError.accept(e);
-            } finally {
-                dispatched.cancel(false);
+                return;
             }
+            onSuccess.run();
         });
     }
 
@@ -2125,6 +2082,35 @@ public class SpeleoDBController implements Initializable {
         }
     }
 
+    private void finishReplacement() {
+        replacementInProgress.set(false);
+        setUILoadingState(false);
+    }
+
+    private void finishFailedOpen(JsonObject project) {
+        try {
+            if (Objects.equals(pendingOpenLock, project)) {
+                releasePendingOpenLock();
+            }
+        } finally {
+            replacementInProgress.set(false);
+        }
+    }
+
+    private synchronized boolean releasePendingOpenLock() {
+        if (pendingOpenLock == null) {
+            return true;
+        }
+        LockReleaseResult release = releaseProjectLock(pendingOpenLock, "incomplete project open");
+        if (release.isReleased()) {
+            pendingOpenLock = null;
+            return true;
+        }
+        logger.error(release.getMessage());
+        Platform.runLater(() -> showErrorAnimation(release.getMessage()));
+        return false;
+    }
+
     /**
      * Downloads and loads a project with unified logic for both read-only and writable projects.
      *
@@ -2134,24 +2120,33 @@ public class SpeleoDBController implements Initializable {
     private void downloadAndLoadProject(JsonObject project, boolean hasWriteAccess) {
         String projectName = project.getString("name");
 
-        // Download and load project (same logic for both read-only and writable)
         try {
             // Download project
             logger.info("Downloading project: " + projectName);
-            Path tmlFilepath = speleoDBService.downloadProject(project);
+            Path tmlFilepath = speleoDBService.downloadProject(project, parentPlugin.getSurveyFile(),
+                    !surveyLoader.canEdit(parentPlugin));
 
             Platform.runLater(() -> {
-                loadProject(project, tmlFilepath, projectName, hasWriteAccess);
+                try {
+                    loadProject(project, tmlFilepath, projectName, hasWriteAccess);
+                } catch (RuntimeException failure) {
+                    logger.error("Could not schedule project load", failure);
+                    // Keep any acquired mutex tracked for release on the next switch or shutdown.
+                    showSurveyFailure(failure, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false);
+                    finishReplacement();
+                }
             });
 
         } catch (IOException | InterruptedException | URISyntaxException | RuntimeException e) {
+            finishFailedOpen(project);
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             Platform.runLater(() -> {
-                String errorMessage = "Failed to download project: " + getSafeErrorMessage(e);
+                String errorMessage = e instanceof TmlSurveyFile.InvalidSurvey ? getSafeErrorMessage(e)
+                        : "Failed to download project: " + getSafeErrorMessage(e);
                 logger.error(errorMessage);
-                showErrorAnimation(errorMessage);
+                showSurveyFailure(e, DIALOGS.TITLE_DOWNLOAD_ERROR, true);
                 setUILoadingState(false);
             });
         }
@@ -2164,8 +2159,15 @@ public class SpeleoDBController implements Initializable {
      * @param projectItem The JsonObject containing project metadata.
      */
     private void selectProject(JsonObject projectItem) {
+        if (surveyLoader.awaitingHost()) {
+            showErrorAnimation(SpeleoDBConstants.TML.BUSY);
+            return;
+        }
         if (!ensureCurrentSurveySaved()) {
             setUILoadingState(false);
+            return;
+        }
+        if (uploadInProgress.get() || !replacementInProgress.compareAndSet(false, true)) {
             return;
         }
         setUILoadingState(true);
@@ -2173,6 +2175,10 @@ public class SpeleoDBController implements Initializable {
         parentPlugin.executorService.execute(() -> {
 
             try {
+                if (!releasePendingOpenLock()) {
+                    finishReplacement();
+                    return;
+                }
                 final String selectedProjectName = projectItem.getString("name");
                 final String selectedProjectId = projectItem.getString("id");
 
@@ -2194,7 +2200,7 @@ public class SpeleoDBController implements Initializable {
                             logger.debug("Lock released successfully. Proceeding with new project selection: " + selectedProjectName);
                         } else {
                             logger.error("Failed to release current lock: " + result.getError());
-                            setUILoadingState(false);
+                            finishReplacement();
                             return;
                         }
                     }
@@ -2203,9 +2209,10 @@ public class SpeleoDBController implements Initializable {
                 logger.debug("Proceeding with project selection: " + selectedProjectName);
                 openProject(projectItem);
 
-            } catch (InterruptedException e) {
-                logger.error("Error handling project action: " + e.getMessage());
-                setUILoadingState(false);
+            } catch (InterruptedException | RuntimeException e) {
+                finishReplacement();
+                logger.error("Could not select project", e);
+                Platform.runLater(() -> showSurveyFailure(e, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false));
             }
         });
     }
@@ -2219,7 +2226,7 @@ public class SpeleoDBController implements Initializable {
      */
     private void uploadProjectWithMessage(String commitMessage) {
         JsonObject project = currentProject;
-        if (project == null) {
+        if (project == null || replacementInProgress.get() || !surveyLoader.canEdit(parentPlugin)) {
             return;
         }
         if (!uploadInProgress.compareAndSet(false, true)) {
@@ -2251,7 +2258,7 @@ public class SpeleoDBController implements Initializable {
     // A replacement survey must invalidate the upload even if it compares equal.
     @SuppressWarnings("ReferenceEquality")
     private boolean projectContextValid(JsonObject project, long generation, CaveSurveyInterface survey) {
-        return !shutdownInProgress && generation == speleoDBService.sessionGeneration()
+        return surveyLoader.canEdit(parentPlugin) && !shutdownInProgress && generation == speleoDBService.sessionGeneration()
                 && Objects.equals(currentProject, project) && parentPlugin.getSurvey() == survey;
     }
 
@@ -2354,7 +2361,7 @@ public class SpeleoDBController implements Initializable {
     public void onReloadProject(ActionEvent actionEvent) {
         // Ensure we have a current project
         JsonObject project = currentProject;
-        if (project == null) {
+        if (project == null || replacementInProgress.get() || !surveyLoader.canEdit(parentPlugin)) {
             logger.info("No project is currently loaded to reload");
             showErrorAnimation("No project to reload");
             return;
@@ -2381,17 +2388,20 @@ public class SpeleoDBController implements Initializable {
 
         String projectId = project.getString(JSON_FIELDS.ID);
         Path tmlFilePath = activeSource != null ? activeSource.toPath()
-                : Paths.get(PATHS.SDB_PROJECT_DIR, projectId + PATHS.TML_FILE_EXTENSION);
+                : TmlSurveyFile.canonicalPath(projectId);
 
         if (!Files.exists(tmlFilePath)) {
             Platform.runLater(() -> {
                 logger.error("Project file not found on disk: " + tmlFilePath);
-                showErrorAnimation("Project file not found");
-                SpeleoDBModals.showError("Reload Failed", "The project file could not be found on disk.\n\nPath: " + tmlFilePath);
+                SpeleoDBModals.showSurveyError(DIALOGS.TITLE_PROJECT_OPEN_ERROR,
+                        "The project file could not be found on disk.\n\n" + tmlFilePath);
             });
             return;
         }
 
+        if (uploadInProgress.get() || !replacementInProgress.compareAndSet(false, true)) {
+            return;
+        }
         setUILoadingState(true);
 
         try {
@@ -2399,7 +2409,7 @@ public class SpeleoDBController implements Initializable {
                 try {
                     if (!projectContextValid(project, generation, survey)
                             || !Objects.equals(parentPlugin.getSurveyFile(), activeSource)) {
-                        setUILoadingState(false);
+                        finishReplacement();
                         return;
                     }
                     logger.info("Reloading project from disk: " + projectName);
@@ -2409,12 +2419,13 @@ public class SpeleoDBController implements Initializable {
                             () -> projectContextValid(project, generation, survey)
                                     && Objects.equals(parentPlugin.getSurveyFile(), activeSource),
                             () -> {
+                                replacementInProgress.set(false);
                                 if (!shutdownInProgress && generation == speleoDBService.sessionGeneration()
                                         && Objects.equals(currentProject, project)
                                         && Objects.equals(parentPlugin.getSurveyFile(), tmlFilePath.toFile())) {
                                     uploadMessageTextField.clear();
                                 }
-                            });
+                            }, () -> replacementInProgress.set(false));
                 } catch (Exception e) {
                     handleReloadFailure(e);
                 }
@@ -2426,12 +2437,8 @@ public class SpeleoDBController implements Initializable {
 
     private void handleReloadFailure(Exception error) {
         logger.error("Error during project reload: " + getSafeErrorMessage(error));
-        Platform.runLater(() -> {
-            showErrorAnimation("Reload error");
-            SpeleoDBModals.showError("Reload Error",
-                    "An unexpected error occurred during reload.\n\nError: " + getSafeErrorMessage(error));
-        });
-        setUILoadingState(false);
+        Platform.runLater(() -> showSurveyFailure(error, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false));
+        finishReplacement();
     }
 
     /**
@@ -2440,25 +2447,33 @@ public class SpeleoDBController implements Initializable {
      */
     @FXML
     public void onImportProjectFromDisk(ActionEvent actionEvent) {
+        if (uploadInProgress.get() || !replacementInProgress.compareAndSet(false, true)) {
+            return;
+        }
         setUILoadingState(true);
 
         parentPlugin.executorService.execute(() -> {
 
             // Step 1: Acquire the lock on the current project; if fails, show error and abort
-            if (currentProject == null) {
+            JsonObject project = currentProject;
+            if (project == null || !surveyLoader.canEdit(parentPlugin)) {
                 showErrorAnimation("No project selected");
                 SpeleoDBModals.showError("Import Unavailable", "No active project. Please open a project first.");
-                setUILoadingState(false);
+                finishReplacement();
                 return;
             }
 
-            Boolean lockResult = acquireProjectLockWithUI(currentProject, "local import", true);
+            boolean lockResult = acquireProjectLockWithUI(project, "local import", true);
 
             Platform.runLater(() -> {
 
-                if (lockResult){
+                if (!Objects.equals(project, currentProject)) {
+                    finishReplacement();
+                    return;
+                }
+                if (lockResult) {
                     // Success: proceed to dangerous confirmation and file chooser on FX thread
-                    String projectName = currentProject.getString("name", "Selected Project");
+                    String projectName = project.getString(JSON_FIELDS.NAME, "Selected Project");
                     String warningMessage = "You are about to import a local .tml file into the current project: \"" + projectName + "\".\n\n" +
                             "⚠️ WARNING: This may overwrite existing project data.\n\n" +
                             "• Existing unsaved changes may be lost\n" +
@@ -2475,7 +2490,7 @@ public class SpeleoDBController implements Initializable {
 
                     if (!proceed) {
                         logger.info("User cancelled local import warning");
-                        setUILoadingState(false);
+                        finishReplacement();
                         return;
                     }
 
@@ -2491,7 +2506,7 @@ public class SpeleoDBController implements Initializable {
 
                     if (selectedFile == null) {
                         logger.info("User cancelled file selection for local import");
-                        setUILoadingState(false);
+                        finishReplacement();
                         return;
                     }
 
@@ -2506,7 +2521,7 @@ public class SpeleoDBController implements Initializable {
                             if (message.isEmpty()) {
                                 logger.info(SpeleoDBConstants.MESSAGES.UPLOAD_MESSAGE_EMPTY);
                                 SpeleoDBModals.showError(SpeleoDBConstants.DIALOGS.TITLE_UPLOAD_MESSAGE_REQUIRED, SpeleoDBConstants.MESSAGES.UPLOAD_MESSAGE_EMPTY);
-                                setUILoadingState(false);
+                                finishReplacement();
                                 return;
                             }
 
@@ -2521,20 +2536,20 @@ public class SpeleoDBController implements Initializable {
                                     logger.info("Import failed: " + getSafeErrorMessage(ex));
 
                                     Platform.runLater(() -> {
-                                        showErrorAnimation("Import failed");
-                                        SpeleoDBModals.showError("Import Failed", "Could not import the selected file.\n\nError: " + getSafeErrorMessage(ex));
-                                        setUILoadingState(false);
+                                        showSurveyFailure(ex, DIALOGS.TITLE_IMPORT_ERROR, false);
+                                        finishReplacement();
                                     });
                                 }
                             });
                         },
                         () -> {
                             logger.debug("User cancelled save message for local import");
-                            setUILoadingState(false);
+                            finishReplacement();
                         }
                     );
                 } else {
-                    setUILoadingState(false);
+                    showProjectActions(project, false);
+                    finishReplacement();
                 }
 
             });
@@ -2725,7 +2740,7 @@ public class SpeleoDBController implements Initializable {
                 return LockReleaseResult.failure(project, failureMessage);
             }
 
-        } catch (IOException | InterruptedException | URISyntaxException e) {
+        } catch (IOException | InterruptedException | URISyntaxException | RuntimeException e) {
             String errorMessage = "Error releasing lock for " + projectName + ": " + getSafeErrorMessage(e);
             logger.info(errorMessage);
             return LockReleaseResult.error(project, errorMessage, e);
@@ -2748,7 +2763,7 @@ public class SpeleoDBController implements Initializable {
             currentProject = null;
 
             Platform.runLater(() -> {
-                projectActionsPane.setVisible(false);
+                showProjectActions(project, false);
                 projectActionsPane.setExpanded(false);
                 projectsListingPane.setExpanded(true);
                 showSuccessAnimation("Lock Released");
@@ -2819,7 +2834,7 @@ public class SpeleoDBController implements Initializable {
                 return LockResult.failure(project, failureMessage);
             }
 
-        } catch (IOException | InterruptedException | URISyntaxException e) {
+        } catch (IOException | InterruptedException | URISyntaxException | RuntimeException e) {
             String errorMessage = "❌ Error acquiring lock for " + context + ": " + projectName + " - " + getSafeErrorMessage(e);
             logger.info(errorMessage);
             return LockResult.error(project, errorMessage, e);
@@ -2838,8 +2853,7 @@ public class SpeleoDBController implements Initializable {
         LockResult result = acquireProjectLock(project, context);
 
         if (result.isAcquired()) {
-            // Success: Set as current project and enable UI controls
-            currentProject = project;
+            // The target becomes writable only after Ariane confirms the load.
 
             // Show success animation
             Platform.runLater(() -> {

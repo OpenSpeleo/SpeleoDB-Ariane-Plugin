@@ -1,5 +1,6 @@
 package org.speleodb.ariane.plugin.speleodb;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
@@ -11,9 +12,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -395,8 +393,7 @@ public class SpeleoDBService {
      */
     public void uploadProject(String message, JsonObject project) throws Exception {
         validateUploadMessage(message);
-        uploadProject(message, project, Paths.get(PATHS.SDB_PROJECT_DIR,
-                project.getString(JSON_FIELDS.ID) + PATHS.TML_FILE_EXTENSION));
+        uploadProject(message, project, TmlSurveyFile.canonicalPath(project.getString(JSON_FIELDS.ID)));
     }
 
     /** Uploads only a privately captured and validated snapshot of the source. */
@@ -477,12 +474,18 @@ public class SpeleoDBService {
      * @throws URISyntaxException       if the URI is malformed.
      */
     public Path downloadProject(JsonObject project) throws IOException, InterruptedException, URISyntaxException {
+        return downloadProject(project, null, false);
+    }
+
+    Path downloadProject(JsonObject project, File activeFile, boolean uncertain)
+            throws IOException, InterruptedException, URISyntaxException {
         if (!isAuthenticated()) {
             throw new IllegalStateException(MESSAGES.USER_NOT_AUTHENTICATED_SHORT);
         }
 
         String sdbProjectId = project.getString(JSON_FIELDS.ID);
 
+        Path tmlFilepath = TmlSurveyFile.destination(sdbProjectId, activeFile, uncertain);
         URI uri = new URI(
                 sdbInstance + API.PROJECTS_ENDPOINT +
                 sdbProjectId + API.DOWNLOAD_ARIANE_TML_PATH
@@ -495,20 +498,19 @@ public class SpeleoDBService {
                 .timeout(Duration.ofSeconds(NETWORK.DOWNLOAD_TIMEOUT_SECONDS))  // Longer timeout for downloads
                 .build();
 
-        HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = httpClient.send(request,
+                HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), UPLOAD.MAX_COMPRESSED_BYTES));
 
-        Path tmlFilepath = Paths.get(PATHS.SDB_PROJECT_DIR + File.separator + sdbProjectId + PATHS.TML_FILE_EXTENSION);
 
         return switch (response.statusCode()) {
             case HTTP_STATUS.OK -> {
                 // Successful download - save the file
-                Files.write(tmlFilepath, response.body(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-                yield tmlFilepath;
+                yield TmlSurveyFile.stage(new ByteArrayInputStream(response.body()), tmlFilepath);
             }
             case HTTP_STATUS.UNPROCESSABLE_ENTITY -> {
                 // HTTP 422: Project exists but is empty - create empty TML file.
                 logger.info(MESSAGES.PROJECT_DOWNLOAD_404_EMPTY);
-                yield createEmptyTmlFileFromTemplate(sdbProjectId, project.getString(JSON_FIELDS.NAME, "Unknown Project"));
+                yield copyEmptyTemplate(tmlFilepath);
             }
             default -> {
                 String body = decodeUtf8(response.body());
@@ -531,19 +533,16 @@ public class SpeleoDBService {
      * @throws IOException if file creation fails
      */
     public Path createEmptyTmlFileFromTemplate(String projectId, String projectName) throws IOException {
-        Path tmlFilePath = Paths.get(PATHS.SDB_PROJECT_DIR + File.separator + projectId + PATHS.TML_FILE_EXTENSION);
+        return copyEmptyTemplate(TmlSurveyFile.canonicalPath(projectId));
+    }
 
-        // Copy template from resources to target location
+    private Path copyEmptyTemplate(Path tmlFilePath) throws IOException {
         try (var templateStream = getClass().getResourceAsStream(PATHS.EMPTY_TML)) {
             if (templateStream == null) {
                 throw new IOException("Template file `" + PATHS.EMPTY_TML + "` not found in resources");
             }
 
-            // Create parent directories if they don't exist
-            Files.createDirectories(tmlFilePath.getParent());
-
-            // Copy template to destination
-            Files.copy(templateStream, tmlFilePath, StandardCopyOption.REPLACE_EXISTING);
+            TmlSurveyFile.stage(templateStream, tmlFilePath);
         }
 
         logger.info("Created TML file from template: " + tmlFilePath.getFileName());

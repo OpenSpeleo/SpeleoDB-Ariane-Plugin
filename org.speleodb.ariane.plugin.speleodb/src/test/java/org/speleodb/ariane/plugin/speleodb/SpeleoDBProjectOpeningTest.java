@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URL;
@@ -125,8 +126,8 @@ class SpeleoDBProjectOpeningTest {
         when(service.listProjects()).thenReturn(Json.createArrayBuilder().build());
         when(plugin.getSurvey()).thenAnswer(call -> survey.get());
         doAnswer(call -> { survey.set(call.getArgument(0)); return null; }).when(plugin).setSurvey(any());
-        tml = Files.write(root.resolve("empty.tml"), new byte[0]);
-        when(service.downloadProject(any())).thenReturn(tml);
+        tml = Files.write(root.resolve("empty.tml"), TestFixtures.surveyArchive(""));
+        when(service.downloadProject(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(tml);
         onFx(() -> {
             modals = mockStatic(SpeleoDBModals.class);
             tooltips = mockStatic(SpeleoDBTooltips.class);
@@ -236,7 +237,7 @@ class SpeleoDBProjectOpeningTest {
             verify(service, never()).releaseProjectMutex(any());
         }
         order.verify(service).acquireOrRefreshProjectMutex(created);
-        order.verify(service).downloadProject(created);
+        order.verify(service).downloadProject(created, null, false);
         verify(service, never()).createEmptyTmlFileFromTemplate(anyString(), anyString());
     }
 
@@ -342,7 +343,7 @@ class SpeleoDBProjectOpeningTest {
         assertThat(survey.get()).isSameAs(previousSurvey);
         assertThat(workers).isEmpty();
         verify(service, never()).acquireOrRefreshProjectMutex(created);
-        verify(service, never()).downloadProject(created);
+        verify(service, never()).downloadProject(created, null, false);
         if (failure.equals("dirtyDuringDialog")) {
             verify(service, never()).createProject(anyString(), anyString(), anyString(), anyString(), anyString());
         }
@@ -357,7 +358,7 @@ class SpeleoDBProjectOpeningTest {
         JsonObject target = project("ADMIN");
         when(service.releaseProjectMutex(previous)).thenReturn(true);
         when(service.acquireOrRefreshProjectMutex(target)).thenReturn(true);
-        when(service.downloadProject(target)).thenAnswer(call -> {
+        when(service.downloadProject(target, null, false)).thenAnswer(call -> {
             if (failure.equals("downloadFailure")) {
                 throw new IllegalStateException("Download failed");
             }
@@ -381,6 +382,72 @@ class SpeleoDBProjectOpeningTest {
         });
         assertThat(survey.get()).isSameAs(previousSurvey);
         assertThat(workers).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A denied lock refresh followed by a failed download removes the old write access")
+    void failedReopenAfterLosingLock() throws Exception {
+        JsonObject project = openLockedProject();
+        when(service.acquireOrRefreshProjectMutex(project)).thenReturn(false);
+        when(service.downloadProject(project, null, false)).thenThrow(new IOException("Download interrupted"));
+        onFx(() -> invoke("selectProject", new Class<?>[] {JsonObject.class}, project));
+        runWorker();
+        runWorker();
+        onFx(() -> { });
+        onFx(() -> {
+            assertProjectPane(project, true);
+            assertThat(controller.hasActiveProjectLock()).isFalse();
+        });
+    }
+
+    @Test
+    @DisplayName("A missing START station leaves A visible and allows B to open on the first try")
+    void invalidTargetThenValidProject() throws Exception {
+        JsonObject previous = openLockedProject();
+        CaveSurveyInterface original = survey.get();
+        JsonObject bad = project("ADMIN");
+        when(service.releaseProjectMutex(previous)).thenReturn(true);
+        when(service.acquireOrRefreshProjectMutex(bad)).thenReturn(true);
+        when(service.releaseProjectMutex(bad)).thenReturn(true);
+        Path invalid = Files.write(root.resolve("invalid.tml"), TestFixtures.surveyArchive(
+                "<SurveyData><Name>START</Name><Type>VIRTUAL</Type></SurveyData>".repeat(5)));
+        when(service.downloadProject(bad, null, false)).thenReturn(invalid);
+        onFx(() -> invoke("selectProject", new Class<?>[] {JsonObject.class}, bad));
+        runWorker();
+        runWorker();
+        runWorker();
+        onFx(() -> modals.verify(() -> SpeleoDBModals.showSurveyError(
+                DIALOGS.TITLE_ARIANE_SURVEY_ERROR, SpeleoDBConstants.TML.MISSING_START + "\n\n" + DIALOGS.ARIANE_SURVEY_SUPPORT)));
+        assertThat(survey.get()).isSameAs(original);
+        verify(service).releaseProjectMutex(bad);
+        assertThat(controller.hasActiveProjectLock()).isFalse();
+        open(project("READ_ONLY"));
+        assertThat(survey.get()).isNotSameAs(original);
+    }
+
+    @Test
+    @DisplayName("A successful download with incompatible survey data identifies the Ariane requirement")
+    void downloadedInvalidSurveyShowsArianeModal() throws Exception {
+        JsonObject bad = project("READ_ONLY");
+        when(service.downloadProject(bad, null, false)).thenThrow(
+                new TmlSurveyFile.InvalidSurvey(SpeleoDBConstants.TML.INVALID));
+        onFx(() -> invoke("selectProject", new Class<?>[] {JsonObject.class}, bad));
+        runWorker();
+        runWorker();
+        onFx(() -> modals.verify(() -> SpeleoDBModals.showSurveyError(DIALOGS.TITLE_ARIANE_SURVEY_ERROR,
+                DIALOGS.DOWNLOAD_COMPLETED + "\n\n" + SpeleoDBConstants.TML.INVALID + "\n\n" + DIALOGS.ARIANE_SURVEY_SUPPORT)));
+    }
+
+    @Test
+    @DisplayName("An Ariane editor failure shows the host detail followed by support contact information")
+    void hostFailureShowsSupport() throws Exception {
+        String reason = "Invalid passage geometry";
+        onFx(() -> {
+            invoke("showSurveyFailure", new Class<?>[] {Exception.class, String.class, boolean.class},
+                    new ArianeSurveyLoader.HostFailure(reason, null), DIALOGS.TITLE_IMPORT_ERROR, false);
+            modals.verify(() -> SpeleoDBModals.showSurveyError(DIALOGS.TITLE_ARIANE_LOAD_ERROR,
+                    reason + "\n\n" + DIALOGS.ARIANE_SURVEY_SUPPORT));
+        });
     }
 
     private JsonObject openLockedProject() throws Exception {
@@ -466,8 +533,6 @@ class SpeleoDBProjectOpeningTest {
     private void finishLoad() throws Exception {
         runWorker(); // Host LOAD, then successful completion on FX.
         onFx(() -> { });
-        runWorker(); // Metadata and list refresh scheduling.
-        runWorker(); // Survey metadata.
         runWorker(); // Actual list refresh.
         onFx(() -> { });
         onFx(() -> { }); // Drain loading-state update queued by completion.

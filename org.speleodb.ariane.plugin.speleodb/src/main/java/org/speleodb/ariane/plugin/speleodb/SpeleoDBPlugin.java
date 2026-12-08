@@ -46,6 +46,7 @@ public class SpeleoDBPlugin implements DataServerPlugin {
     private final BooleanProperty dirtyProperty = new SimpleBooleanProperty();
     private CaveSurveyInterface survey;
     private File surveyFile;
+    private Runnable surveyAvailable;
     private final AtomicBoolean lock = new AtomicBoolean(false);
 
     /* Executor Service for Background Tasks */
@@ -102,6 +103,13 @@ public class SpeleoDBPlugin implements DataServerPlugin {
     public synchronized void setSurvey(CaveSurveyInterface survey) {
         this.survey = survey;
         lock.set(false);
+        if (survey != null && surveyAvailable != null) {
+            surveyAvailable.run();
+        }
+    }
+
+    synchronized void onLoadSurveyAvailable(Runnable listener) {
+        surveyAvailable = listener;
     }
 
     /**

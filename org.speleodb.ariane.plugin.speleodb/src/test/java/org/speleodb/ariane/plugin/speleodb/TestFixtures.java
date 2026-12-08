@@ -47,6 +47,16 @@ public class TestFixtures {
         return bytes.toByteArray();
     }
 
+    static byte[] surveyArchive(String records) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("Data.xml"));
+            zip.write(("<CaveFile><Data>" + records + "</Data></CaveFile>").getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return bytes.toByteArray();
+    }
+
     static int zipCentralDirectoryOffset(byte[] zip) {
         for (int i = 0; i < zip.length - 3; i++) {
             if (zip[i] == 0x50 && zip[i + 1] == 0x4b && zip[i + 2] == 1 && zip[i + 3] == 2) {

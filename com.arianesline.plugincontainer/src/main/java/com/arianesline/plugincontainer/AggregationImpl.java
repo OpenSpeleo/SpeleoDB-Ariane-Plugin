@@ -2,107 +2,49 @@ package com.arianesline.plugincontainer;
 
 import java.io.File;
 import java.util.List;
+import java.util.Optional;
 
+import com.arianesline.cavelib.api.AggregationClosure;
 import com.arianesline.cavelib.api.AggregationInterface;
 import com.arianesline.cavelib.api.AggregationMemberInterface;
-import com.arianesline.cavelib.api.StationIDLinkInterface;
+import com.arianesline.cavelib.api.StationSource;
 
-public class AggregationImpl implements AggregationInterface {
+/** Empty aggregation exposed by the development host for a simulated .agr load. */
+final class AggregationImpl implements AggregationInterface {
+    private final File file;
 
-    /**
-     * Default constructor for AggregationImpl.
-     */
-    public AggregationImpl() {
-        // Default constructor
+    AggregationImpl(File file) {
+        this.file = file;
     }
 
     @Override
     public String getName() {
-        return "";
-    }
-
-    @Override
-    public String getUnit() {
-        return "";
-    }
-
-    @Override
-    public void setUnit(String unit) {
-
-    }
-
-    @Override
-    public String getRootFolder() {
-        return "";
+        String name = file.getName();
+        return name.substring(0, name.lastIndexOf('.'));
     }
 
     @Override
     public File getFile() {
-        return null;
+        return file;
     }
 
     @Override
-    public List<? extends AggregationMemberInterface> getAggregationMembers() {
-        return null;
+    public File getRootFolder() {
+        return file.getAbsoluteFile().getParentFile();
     }
 
     @Override
-    public List<String> getClosuresDescriptionList() {
-        return null;
+    public List<AggregationMemberInterface> getMembers() {
+        return List.of();
     }
 
     @Override
-    public void buildNew(File file) {
-
+    public List<AggregationClosure> getClosures() {
+        return List.of();
     }
 
     @Override
-    public void load(File file) {
-
-    }
-
-    @Override
-    public void save() {
-
-    }
-
-    @Override
-    public void addClosure(int idFirstInteraction, int idSecondInteraction) {
-
-    }
-
-    @Override
-    public void removeClosure(int i) {
-
-    }
-
-    @Override
-    public void resetErrors() {
-
-    }
-
-    @Override
-    public void addLink(String member, int stationID, int index) {
-
-    }
-
-    @Override
-    public StationIDLinkInterface getStationSourceIDLink(int stationID) {
-        return null;
-    }
-
-    @Override
-    public String getStationSourceProject(int stationID) {
-        return "";
-    }
-
-    @Override
-    public int getStationSourceID(int stationID) {
-        return 0;
-    }
-
-    @Override
-    public int getStationAGGIDFromSource(int stationID, String fileName) {
-        return 0;
+    public Optional<StationSource> getStationSource(int stationId) {
+        return Optional.empty();
     }
 }

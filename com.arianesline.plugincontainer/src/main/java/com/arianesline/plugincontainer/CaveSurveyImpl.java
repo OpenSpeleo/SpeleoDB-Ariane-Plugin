@@ -1,8 +1,12 @@
 package com.arianesline.plugincontainer;
 
+import java.io.File;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Optional;
 
+import com.arianesline.cavelib.api.AggregationInterface;
 import com.arianesline.cavelib.api.CaveSurveyInterface;
 import com.arianesline.cavelib.api.SurveyDataInterface;
 
@@ -10,11 +14,20 @@ import javafx.scene.paint.Color;
 
 public class CaveSurveyImpl implements CaveSurveyInterface {
 
-    /**
-     * Default constructor for CaveSurveyImpl.
-     */
+    private final Optional<AggregationInterface> aggregation;
+
     public CaveSurveyImpl() {
-        // Default constructor
+        this(null);
+    }
+
+    CaveSurveyImpl(File file) {
+        aggregation = file != null && file.getName().toLowerCase(Locale.ROOT).endsWith(".agr")
+                ? Optional.of(new AggregationImpl(file)) : Optional.empty();
+    }
+
+    @Override
+    public Optional<AggregationInterface> getAggregation() {
+        return aggregation;
     }
 
     @Override

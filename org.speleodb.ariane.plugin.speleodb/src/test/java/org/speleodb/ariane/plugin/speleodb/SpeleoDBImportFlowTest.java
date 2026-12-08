@@ -44,23 +44,17 @@ class SpeleoDBImportFlowTest {
 
     @BeforeAll
     static void initFX() throws InterruptedException {
-        // Best-effort FX bootstrap for hosts where the toolkit IS available
-        // (developer macOS/Windows). Failures are non-fatal -- the class-level
-        // CI guard handles the headless case.
+        var ready = new CountDownLatch(1);
+        Runnable init = () -> {
+            Platform.setImplicitExit(false);
+            ready.countDown();
+        };
         try {
-            if (!Platform.isFxApplicationThread()) {
-                Platform.startup(() -> {});
-                Thread.sleep(100);
-            }
-        } catch (IllegalStateException e) {
-            if (!e.getMessage().contains("Toolkit already initialized")) {
-                throw e;
-            }
-        } catch (UnsupportedOperationException ignored) {
-            // No DISPLAY available; the class is already disabled on CI via the
-            // class-level annotation, so this should only happen on dev machines
-            // without a display (e.g., remote SSH session).
+            Platform.startup(init);
+        } catch (IllegalStateException alreadyStarted) {
+            Platform.runLater(init);
         }
+        assertThat(ready.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
     }
 
     private SpeleoDBController controller;
@@ -203,8 +197,8 @@ class SpeleoDBImportFlowTest {
         File tempTml = File.createTempFile(prefix, ".tml");
         tempTml.deleteOnExit();
         try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(tempTml))) {
-            zos.putNextEntry(new ZipEntry("survey.xml"));
-            zos.write("<tml/>".getBytes(StandardCharsets.UTF_8));
+            zos.putNextEntry(new ZipEntry("Data.xml"));
+            zos.write("<CaveFile><Data/></CaveFile>".getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
         }
         return tempTml;

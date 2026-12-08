@@ -25,6 +25,7 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -32,6 +33,7 @@ import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
+import javafx.stage.Screen;
 import javafx.stage.Window;
 import javafx.util.Duration;
 
@@ -168,6 +170,58 @@ public class SpeleoDBModals {
      */
     public static void showError(String title, String message) {
         showSimpleAlert(Alert.AlertType.ERROR, title, message, MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK);
+    }
+
+    /** A survey failure stays on the editor's display until the user dismisses it. */
+    public static void showSurveyError(String title, String message) {
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(() -> showSurveyError(title, message));
+            return;
+        }
+        Alert alert = createBaseAlert(Alert.AlertType.ERROR, title);
+        DialogPane pane = alert.getDialogPane();
+        applySimpleDialogStyle(pane);
+        pane.setGraphic(null);
+        pane.setPrefWidth(DIMENSIONS.DIALOG_PREF_WIDTH);
+
+        Label heading = new Label(title);
+        heading.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
+        heading.setWrapText(true);
+        Label detail = new Label(message);
+        detail.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+        detail.setWrapText(true);
+        detail.setMinHeight(Region.USE_PREF_SIZE);
+        Window owner = alert.getOwner();
+        Screen display = owner == null ? Screen.getPrimary() : Screen.getScreensForRectangle(
+                owner.getX() + owner.getWidth() / 2, owner.getY() + owner.getHeight() / 2, 1, 1)
+                .stream().findFirst().orElse(Screen.getPrimary());
+        var bounds = display.getVisualBounds();
+        ScrollPane details = new ScrollPane(detail);
+        details.setFitToWidth(true);
+        details.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        details.setMaxHeight(bounds.getHeight() / 2);
+        details.setStyle(STYLES.SURVEY_ERROR_DETAILS);
+        VBox content = new VBox(heading, details);
+        content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
+        pane.setContent(content);
+
+        ButtonType dismiss = new ButtonType(DIALOGS.BUTTON_DISMISS, ButtonBar.ButtonData.CANCEL_CLOSE);
+        alert.getButtonTypes().setAll(dismiss);
+        applyPerfectMaterialButton((Button) pane.lookupButton(dismiss), MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK);
+        applyCenteredButtonBar(pane);
+        alert.setOnShown(event -> Platform.runLater(() -> {
+            if (!alert.isShowing()) {
+                return;
+            }
+            pane.applyCss();
+            pane.layout();
+            double textHeight = detail.prefHeight(details.getViewportBounds().getWidth());
+            details.setPrefViewportHeight(Math.min(Math.ceil(textHeight), details.getMaxHeight()));
+            pane.getScene().getWindow().sizeToScene();
+            alert.setX(bounds.getMinX() + (bounds.getWidth() - alert.getWidth()) / 2);
+            alert.setY(bounds.getMinY() + (bounds.getHeight() - alert.getHeight()) / 2);
+        }));
+        alert.showAndWait();
     }
 
     /**

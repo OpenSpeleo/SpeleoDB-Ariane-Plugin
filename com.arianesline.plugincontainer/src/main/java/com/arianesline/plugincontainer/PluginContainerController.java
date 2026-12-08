@@ -1,20 +1,14 @@
 package com.arianesline.plugincontainer;
 
-import static com.arianesline.ariane.plugin.api.DataServerCommands.LOAD;
-import static com.arianesline.ariane.plugin.api.DataServerCommands.LOAD_AGR;
-import static com.arianesline.ariane.plugin.api.DataServerCommands.REDRAW;
-import static com.arianesline.ariane.plugin.api.DataServerCommands.SAVE;
-import static com.arianesline.ariane.plugin.api.DataServerCommands.SAVE_AGR;
-
 import java.io.File;
 import java.net.URL;
 import java.util.Comparator;
 import java.util.ResourceBundle;
 
 import com.arianesline.ariane.plugin.api.DataServerCommands;
+import com.arianesline.ariane.plugin.api.DataServerPlugin;
 import com.arianesline.ariane.plugin.api.Plugin;
 import com.arianesline.ariane.plugin.api.PluginInterface;
-import com.arianesline.cavelib.api.AggregationInterface;
 
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -61,7 +55,6 @@ public class PluginContainerController implements Initializable {
                 .sorted(Comparator.comparing(Plugin::getName))
                 .forEach(plugin -> {
 
-                    //Case the Plugin UI is displayed in a separate windows
                     if (plugin.getInterfaceType() == PluginInterface.WINDOW) {
                         ImageView imageView = new ImageView();
                         imageView.setFitHeight(32);
@@ -78,87 +71,52 @@ public class PluginContainerController implements Initializable {
                         button.setGraphic(imageView);
                         button.setTooltip(new Tooltip(plugin.getName()));
 
-
                         mainHBox.getChildren().add(button);
-
-                        plugin.getCommandProperty().addListener((observableValue, s, command) -> {
-                            switch (DataServerCommands.valueOf(command)) {
-                                case LOAD -> Platform.runLater(() -> {
-                                    core.mainController.showMessage("LOAD REQUESTED");
-                                    plugin.setSurvey(new CaveSurveyImpl());
-                                });
-                                case SAVE -> core.mainController.showMessage("SAVE REQUESTED");
-                                default -> { /* ignore other commands */ }
-                            }
-                        });
-                    }
-
-                    //Case the plugin is integrated in mainUI as Tab on the left Ariane panel
-                    if (plugin.getInterfaceType() == PluginInterface.LEFT_TAB) {
+                    } else if (plugin.getInterfaceType() == PluginInterface.LEFT_TAB) {
                         Tab tab = new Tab(plugin.getName());
                         tab.setContent(plugin.getUINode());
                         mainTabPane.getTabs().add(tab);
-
-                        plugin.getCommandProperty().addListener((observableValue, s, command) -> {
-                            switch (DataServerCommands.valueOf(command)) {
-
-                                // ========================= TML COMMANDS ========================= //
-
-                                case LOAD -> Platform.runLater(() -> {
-                                    core.mainController.showMessage("LOAD REQUESTED");
-                                    PauseTransition pause = new PauseTransition(Duration.seconds(2));
-                                    pause.setOnFinished(e -> {
-                                        plugin.setSurvey(new CaveSurveyImpl());
-                                        File surveyFile = plugin.getSurveyFile();
-                                        core.mainController.showMessage(
-                                            surveyFile != null ? surveyFile.getName() : "(no file)");
-                                    });
-                                    pause.play();
-                                });
-
-                                case SAVE -> Platform.runLater(() -> {
-                                    core.mainController.showMessage("SAVE REQUESTED");
-                                    File surveyFile = plugin.getSurveyFile();
-                                    core.mainController.showMessage(
-                                        surveyFile != null ? surveyFile.getName() : "(no file)");
-
-                                });
-
-                                // ========================= AGR COMMANDS ========================= //
-
-                                case LOAD_AGR -> Platform.runLater(() -> {
-                                    core.mainController.showMessage("LOAD AGR REQUESTED");
-                                    PauseTransition pause = new PauseTransition(Duration.seconds(2));
-
-                                    pause.setOnFinished(e -> {
-                                        plugin.setAggregation(new AggregationImpl());
-                                        AggregationInterface aggregation = plugin.getAggregation();
-                                        File agrFile = aggregation != null ? aggregation.getFile() : null;
-                                        core.mainController.showMessage(
-                                            agrFile != null ? agrFile.getName() : "(no file)");
-                                    });
-                                    pause.play();
-                                });
-
-                                case SAVE_AGR -> Platform.runLater(() -> {
-                                    core.mainController.showMessage("SAVE AGR REQUESTED");
-                                    AggregationInterface aggregation = plugin.getAggregation();
-                                    File agrFile = aggregation != null ? aggregation.getFile() : null;
-                                    core.mainController.showMessage(
-                                        agrFile != null ? agrFile.getName() : "(no file)");
-
-                                });
-
-                                // ========================= REDRAW COMMANDS ========================= //
-
-                                case REDRAW -> Platform.runLater(() -> {
-                                    core.mainController.showMessage("REDRAW REQUESTED");
-                                });
-
-                                default -> { /* ignore other commands */ }
-                            }
-                        });
+                    } else {
+                        return;
                     }
+
+                    plugin.getCommandProperty().addListener((property, previous, command) -> {
+                        if (DataServerCommands.LOAD.name().equals(command)) {
+                            File file = plugin.getSurveyFile();
+                            Platform.runLater(() -> simulateLoad(plugin, file));
+                        } else if (DataServerCommands.SAVE.name().equals(command)) {
+                            Platform.runLater(() -> {
+                                showMessage("SAVE REQUESTED");
+                                if (plugin.getInterfaceType() == PluginInterface.LEFT_TAB) {
+                                    File file = plugin.getSurveyFile();
+                                    showMessage(file == null ? "(no file)" : file.getName());
+                                }
+                            });
+                        } else if (DataServerCommands.REDRAW.name().equals(command)) {
+                            Platform.runLater(() -> showMessage("REDRAW REQUESTED"));
+                        }
+                    });
                 });
+    }
+
+    private void simulateLoad(DataServerPlugin plugin, File file) {
+        showMessage("LOAD REQUESTED");
+        Runnable finish = () -> {
+            if (file == null || !file.isFile()) {
+                showMessage("Survey file unavailable");
+                plugin.getCommandProperty().set(DataServerCommands.FAILED.name());
+                return;
+            }
+            plugin.setSurvey(new CaveSurveyImpl(file));
+            showMessage(file.getName());
+            plugin.getCommandProperty().set(DataServerCommands.DONE.name());
+        };
+        if (plugin.getInterfaceType() == PluginInterface.LEFT_TAB) {
+            PauseTransition pause = new PauseTransition(Duration.seconds(2));
+            pause.setOnFinished(event -> finish.run());
+            pause.play();
+        } else {
+            finish.run();
+        }
     }
 }

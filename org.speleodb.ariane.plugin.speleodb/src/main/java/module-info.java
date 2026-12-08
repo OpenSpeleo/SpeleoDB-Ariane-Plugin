@@ -12,6 +12,7 @@ module org.speleodb.ariane.plugin.speleodb {
     requires java.prefs;
     requires javafx.fxml;
     requires java.desktop;
+    requires java.xml;
     requires jakarta.xml.bind;
     requires transitive jakarta.json;
     requires java.net.http;

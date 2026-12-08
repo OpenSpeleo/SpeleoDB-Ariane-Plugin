@@ -32,9 +32,29 @@ independently detect saved local revisions that have not been uploaded.
 Creation and switching are separate operations. If creation succeeds but
 switching is blocked, the newly created server project remains available.
 
-Lock release precedes downloading and loading the selected project. A download
-failure or newly unsaved edits prevent replacing the current survey, but do not
-restore the previous lock or roll back a lock acquired for the selected project.
+Switching releases the previous project lock before downloading the target. The
+target becomes writable after Ariane confirms its load. A failed open releases
+the newly acquired target lock. If release fails, the plugin reports the failure
+and retries cleanup before another switch. Import and reload retain the open
+project's lock.
+
+Downloads and imports validate a staged copy before moving it into the project
+directory. When the usual destination is the active survey file, the plugin uses
+an alternate working filename. For a modern nonempty survey, Ariane requires a
+station whose `Type` is `START`. A station named `START` can have another type.
+Empty projects and Ariane's legacy `DataSetTopo` format have separate load
+paths. Preflight limits downloaded and imported archives to 150 MiB, matching
+the upload limit. It reads up to 1 GiB of survey XML from the first ZIP entry.
+
+Ariane 26.5.0 clears its editor before rendering a new project. An exception in
+that rendering path can leave the editor partially switched and its command
+property at `LOAD`. Writing the same value again produces no JavaFX change
+event. The plugin forwards an identifiable exception from the active host load
+and handles a terminal `FAILED` reply. A host may include a reason as
+`FAILED: <message>`. A timeout leaves the request outstanding until the host
+responds, preventing a late answer from completing a different request. After an
+uncertain outcome, a fresh successful open establishes which survey can be
+uploaded. Restoring the editor itself requires atomic loading in Ariane.
 
 ## Regression coverage
 
