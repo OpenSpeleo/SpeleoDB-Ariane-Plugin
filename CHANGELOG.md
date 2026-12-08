@@ -14,6 +14,10 @@ details are intentionally omitted.
 
 ### Fixes
 
+- When Ariane fails to load a survey, the plugin shows the error until you
+  dismiss it and prevents uploads while the active survey is uncertain.
+  `e15493e`
+
 ## v2026.09.22
 
 ### Fixes
