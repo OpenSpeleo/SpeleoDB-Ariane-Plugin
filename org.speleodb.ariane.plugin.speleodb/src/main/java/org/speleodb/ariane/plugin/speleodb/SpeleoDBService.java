@@ -38,6 +38,8 @@ import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.UPLOAD;
 
 import jakarta.json.Json;
 import jakarta.json.JsonArray;
+import jakarta.json.JsonException;
+import jakarta.json.JsonNumber;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonString;
@@ -55,6 +57,22 @@ public class SpeleoDBService {
 
     private final AtomicLong sessionGeneration = new AtomicLong();
     private final TmlUploadPreparer uploadPreparer;
+    private final Object mutexRequests = new Object();
+    private volatile EditingRevision lastAcquiredRevision;
+    private volatile EditingRevision editingRevision;
+
+    private record ProjectRevision(String commitId, Integer commitCount) {
+        boolean hasSameContentAs(ProjectRevision other) {
+            return Objects.equals(commitId, other.commitId)
+                    && (commitCount == null || other.commitCount == null || commitCount.equals(other.commitCount));
+        }
+    }
+
+    private record EditingRevision(String projectId, long generation, ProjectRevision revision) {
+        boolean matchesProject(String id, long session) {
+            return generation == session && projectId.equals(id);
+        }
+    }
 
     // Centralized logger instance - used directly without wrapper methods
     private static final SpeleoDBLogger logger = SpeleoDBLogger.getInstance();
@@ -385,7 +403,7 @@ public class SpeleoDBService {
     // -------------------------- Project Upload --------------------------- //
 
     /**
-     * Uploads a project to SpeleoDB.
+     * Uploads a project to SpeleoDB using a lock already held by the caller.
      *
      * @param message the commit message for the upload.
      * @param project the project data containing the project ID.
@@ -396,14 +414,19 @@ public class SpeleoDBService {
         uploadProject(message, project, TmlSurveyFile.canonicalPath(project.getString(JSON_FIELDS.ID)));
     }
 
-    /** Uploads only a privately captured and validated snapshot of the source. */
+    /** Uploads a validated snapshot using a lock already held by the caller. */
     public void uploadProject(String message, JsonObject project, Path source) throws Exception {
-        uploadProject(message, project, source, () -> true);
+        uploadProject(message, project, source, () -> true, false);
     }
 
-    // The captured HTTP client must still be the exact client for this session.
-    @SuppressWarnings("ReferenceEquality")
+    /** Saves to SpeleoDB from an active Ariane editing session, refreshing the lock before upload. */
     void uploadProject(String message, JsonObject project, Path source, BooleanSupplier contextValid)
+            throws Exception {
+        uploadProject(message, project, source, contextValid, true);
+    }
+
+    private void uploadProject(String message, JsonObject project, Path source, BooleanSupplier contextValid,
+            boolean refreshLock)
             throws Exception {
         String sanitizedMessage = validateUploadMessage(message);
         long generation = sessionGeneration.get();
@@ -432,6 +455,61 @@ public class SpeleoDBService {
                 .setHeader(HEADERS.AUTHORIZATION, HEADERS.TOKEN_PREFIX + token)
                 .timeout(Duration.ofSeconds(NETWORK.REQUEST_TIMEOUT_SECONDS))
                 .build();
+        if (refreshLock) {
+            HttpResponse<String> lockResponse;
+            synchronized (mutexRequests) {
+                requireUploadContext(generation, instance, token, client, contextValid);
+                lockResponse = requestProjectMutex(projectId, instance, token, client);
+            }
+            if (lockResponse.statusCode() != HTTP_STATUS.OK) {
+                logger.warn(formatStatusError(MESSAGES.MUTEX_ACQUIRE_FAILED_STATUS,
+                        lockResponse.statusCode(), lockResponse.body()));
+                String detail = parseV2ErrorMessage(lockResponse.body()).map(reason -> reason + "\n\n").orElse("");
+                throw new UploadAccessException(MESSAGES.UPLOAD_LOCK_FAILED + "\n\n" + detail
+                        + MESSAGES.UPLOAD_LOCK_CHECK_HINT);
+            }
+            ProjectRevision lockRevision = projectRevision(readProjectResponse(lockResponse.body()));
+            EditingRevision baseline = editingRevision;
+            if (baseline != null && baseline.matchesProject(projectId, generation)) {
+                if (lockRevision == null) {
+                    throw new UploadAccessException(MESSAGES.UPLOAD_REVISION_UNVERIFIED + "\n\n" + MESSAGES.UPLOAD_REOPEN_HINT);
+                }
+                if (!baseline.revision().hasSameContentAs(lockRevision)) {
+                    throw new UploadAccessException(MESSAGES.UPLOAD_PROJECT_CHANGED + "\n\n" + MESSAGES.UPLOAD_REOPEN_HINT);
+                }
+            }
+        }
+        requireUploadContext(generation, instance, token, client, contextValid);
+        HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        int status = response.statusCode();
+        logger.debug(UPLOAD.RESPONSE_LOG.formatted(attemptId, status));
+        if (status == HTTP_STATUS.OK) {
+            if (refreshLock && generation == sessionGeneration.get()) {
+                JsonObject result = readProjectResponse(decodeUtf8(response.body()));
+                ProjectRevision revision = result.get(JSON_FIELDS.PROJECT) instanceof JsonObject uploadedProject
+                        ? projectRevision(uploadedProject) : null;
+                if (revision == null && result.get(JSON_FIELDS.HEXSHA) instanceof JsonString sha) {
+                    revision = new ProjectRevision(sha.getString(), null);
+                }
+                if (revision != null) {
+                    editingRevision = new EditingRevision(projectId, generation, revision);
+                }
+            }
+            return;
+        } else if (status == HTTP_STATUS.NOT_MODIFIED) {
+            throw new NotModifiedException(MESSAGES.PROJECT_UPLOAD_NOT_MODIFIED);
+        }
+        String error = formatStatusError(MESSAGES.PROJECT_UPLOAD_FAILED_STATUS, status, decodeUtf8(response.body()));
+        if (status == HTTP_STATUS.FORBIDDEN) {
+            throw new UploadAccessException(error + "\n\n" + MESSAGES.UPLOAD_LOCK_CHECK_HINT);
+        }
+        throw new Exception(error);
+    }
+
+    // The captured HTTP client must still be the exact client for this session.
+    @SuppressWarnings("ReferenceEquality")
+    private void requireUploadContext(long generation, String instance, String token, HttpClient client,
+            BooleanSupplier contextValid) throws InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException();
         }
@@ -440,15 +518,6 @@ public class SpeleoDBService {
                 || !contextValid.getAsBoolean()) {
             throw new IllegalStateException(UPLOAD.SESSION_CHANGED);
         }
-        HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        int status = response.statusCode();
-        logger.debug(UPLOAD.RESPONSE_LOG.formatted(attemptId, status));
-        if (status == HTTP_STATUS.OK) {
-            return;
-        } else if (status == HTTP_STATUS.NOT_MODIFIED) {
-            throw new NotModifiedException(MESSAGES.PROJECT_UPLOAD_NOT_MODIFIED);
-        }
-        throw new Exception(formatStatusError(MESSAGES.PROJECT_UPLOAD_FAILED_STATUS, status, decodeUtf8(response.body())));
     }
 
     private String validateUploadMessage(String message) {
@@ -561,25 +630,73 @@ public class SpeleoDBService {
      * @throws InterruptedException     if the request is interrupted.
      */
     public boolean acquireOrRefreshProjectMutex(JsonObject project) throws URISyntaxException, IOException, InterruptedException {
-        var uri = new URI(sdbInstance + API.PROJECTS_ENDPOINT + project.getString(JSON_FIELDS.ID) + API.ACQUIRE_LOCK_PATH);
-
-        var request = HttpRequest.newBuilder(uri).
-                POST(HttpRequest.BodyPublishers.ofString(""))
-                .setHeader(HEADERS.CONTENT_TYPE, HEADERS.APPLICATION_JSON)
-                .setHeader(HEADERS.AUTHORIZATION, HEADERS.TOKEN_PREFIX + authToken)
-                .timeout(Duration.ofSeconds(NETWORK.REQUEST_TIMEOUT_SECONDS))  // Add request timeout
-                .build();
-
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
-        if (response.statusCode() == HTTP_STATUS.OK) {
-            return true;
+        String projectId = project.getString(JSON_FIELDS.ID);
+        HttpResponse<String> response;
+        synchronized (mutexRequests) {
+            long generation = sessionGeneration.get();
+            lastAcquiredRevision = null;
+            response = requestProjectMutex(projectId, sdbInstance, authToken, httpClient);
+            if (response.statusCode() == HTTP_STATUS.OK) {
+                ProjectRevision revision = projectRevision(readProjectResponse(response.body()));
+                if (revision != null) {
+                    lastAcquiredRevision = new EditingRevision(projectId, generation, revision);
+                }
+                return true;
+            }
         }
         // Surface the parsed v2 detail (e.g. "Project locked by alice@example.com since ...")
         // to the UI console. The controller emits a complementary generic line; the two
         // together convey what failed (controller) and why (service).
         logger.warn(formatStatusError(MESSAGES.MUTEX_ACQUIRE_FAILED_STATUS, response.statusCode(), response.body()));
         return false;
+    }
+
+    /** Records the server state for a survey once Ariane has accepted the load. */
+    void beginProjectEditing(JsonObject project) {
+        EditingRevision observed = lastAcquiredRevision;
+        editingRevision = observed != null && observed.matchesProject(project.getString(JSON_FIELDS.ID),
+                sessionGeneration.get()) ? observed : null;
+    }
+
+    private static JsonObject readProjectResponse(String body) {
+        try (JsonReader reader = Json.createReader(new StringReader(body))) {
+            return reader.readObject();
+        } catch (JsonException | IllegalStateException e) {
+            logger.debug(UPLOAD.REVISION_RESPONSE_UNAVAILABLE);
+            return JsonValue.EMPTY_JSON_OBJECT;
+        }
+    }
+
+    private static ProjectRevision projectRevision(JsonObject project) {
+        Integer count = project.get(JSON_FIELDS.COMMIT_COUNT) instanceof JsonNumber number ? number.intValue() : null;
+        JsonValue latest = project.get(JSON_FIELDS.LATEST_COMMIT);
+        if (latest == JsonValue.NULL) {
+            return new ProjectRevision(null, count);
+        }
+        if (latest instanceof JsonObject commit && commit.get(JSON_FIELDS.ID) instanceof JsonString id) {
+            return new ProjectRevision(id.getString(), count);
+        }
+        return null;
+    }
+
+    private HttpResponse<String> requestProjectMutex(String projectId, String instance, String token, HttpClient client)
+            throws URISyntaxException, IOException, InterruptedException {
+        var uri = new URI(instance + API.PROJECTS_ENDPOINT + projectId + API.ACQUIRE_LOCK_PATH);
+        var request = HttpRequest.newBuilder(uri)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .setHeader(HEADERS.CONTENT_TYPE, HEADERS.APPLICATION_JSON)
+                .setHeader(HEADERS.AUTHORIZATION, HEADERS.TOKEN_PREFIX + token)
+                .timeout(Duration.ofSeconds(NETWORK.REQUEST_TIMEOUT_SECONDS))
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    static final class UploadAccessException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        UploadAccessException(String message) {
+            super(message);
+        }
     }
 
     /**
@@ -592,16 +709,17 @@ public class SpeleoDBService {
      * @throws URISyntaxException       if the URI is malformed.
      */
     public boolean releaseProjectMutex(JsonObject project) throws IOException, InterruptedException, URISyntaxException {
-        var uri = new URI(sdbInstance + API.PROJECTS_ENDPOINT + project.getString(JSON_FIELDS.ID) + API.RELEASE_LOCK_PATH);
-
-        var request = HttpRequest.newBuilder(uri).
-                POST(HttpRequest.BodyPublishers.ofString(""))
-                .setHeader(HEADERS.CONTENT_TYPE, HEADERS.APPLICATION_JSON)
-                .setHeader(HEADERS.AUTHORIZATION, HEADERS.TOKEN_PREFIX + authToken)
-                .timeout(Duration.ofSeconds(NETWORK.REQUEST_TIMEOUT_SECONDS))  // Add request timeout
-                .build();
-
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response;
+        synchronized (mutexRequests) {
+            var uri = new URI(sdbInstance + API.PROJECTS_ENDPOINT + project.getString(JSON_FIELDS.ID) + API.RELEASE_LOCK_PATH);
+            var request = HttpRequest.newBuilder(uri)
+                    .POST(HttpRequest.BodyPublishers.noBody())
+                    .setHeader(HEADERS.CONTENT_TYPE, HEADERS.APPLICATION_JSON)
+                    .setHeader(HEADERS.AUTHORIZATION, HEADERS.TOKEN_PREFIX + authToken)
+                    .timeout(Duration.ofSeconds(NETWORK.REQUEST_TIMEOUT_SECONDS))
+                    .build();
+            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        }
 
         if (response.statusCode() == HTTP_STATUS.OK) {
             return true;

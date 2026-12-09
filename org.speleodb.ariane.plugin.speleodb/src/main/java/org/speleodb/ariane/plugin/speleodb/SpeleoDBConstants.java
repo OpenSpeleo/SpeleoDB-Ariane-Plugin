@@ -100,6 +100,7 @@ public final class SpeleoDBConstants {
         public static final int OK = 200;
         public static final int CREATED = 201;
         public static final int NOT_MODIFIED = 304;
+        public static final int FORBIDDEN = 403;
         public static final int UNPROCESSABLE_ENTITY = 422;
     }
 
@@ -204,6 +205,7 @@ public final class SpeleoDBConstants {
         public static final String SNAPSHOT_LOG = "Upload %s: validated bytes=%d sha256=%s entries=%d attempts=%d elapsedMs=%d";
         public static final String REQUEST_LOG = "Upload %s: project=%s plugin=%s JVM=%s";
         public static final String RESPONSE_LOG = "Upload %s: HTTP %d";
+        public static final String REVISION_RESPONSE_UNAVAILABLE = "SpeleoDB response did not contain readable revision metadata.";
         public static final String SAVE_LOG = "Host save dispatched via %s (disk completion not acknowledged)";
         public static final String SAVE_ACCELERATOR = "accelerator";
         public static final String SAVE_BUTTON = "button";
@@ -302,6 +304,11 @@ public final class SpeleoDBConstants {
 
         // Upload failure guidance
         public static final String UPLOAD_FAILED_RETRY = "Please try again.";
+        public static final String UPLOAD_LOCK_FAILED = "SpeleoDB could not acquire the project lock. Your changes were saved locally.";
+        public static final String UPLOAD_LOCK_CHECK_HINT = "Check the project lock and your write access on the SpeleoDB website, then try again.";
+        public static final String UPLOAD_PROJECT_CHANGED = "The project on SpeleoDB changed after you opened it.";
+        public static final String UPLOAD_REVISION_UNVERIFIED = "Ariane could not verify the current project revision on SpeleoDB.";
+        public static final String UPLOAD_REOPEN_HINT = "Keep a copy of your local changes, then reopen the project from SpeleoDB before uploading.";
         public static final String CONTACT_ADMIN_HINT = "If the problem persists, contact the SpeleoDB team at contact@speleodb.org";
         public static final String UPLOAD_FALLBACK_HINT = "You can also save your project locally and upload via the website:";
 
@@ -559,6 +566,7 @@ public final class SpeleoDBConstants {
 
     // ==================== JSON FIELD NAMES ====================
     public static final class JSON_FIELDS {
+        public static final String COMMIT_COUNT = "commit_count";
         public static final String COUNTRY = "country";
         public static final String DESCRIPTION = "description";
         public static final String DETAIL = "detail";
@@ -568,8 +576,10 @@ public final class SpeleoDBConstants {
         public static final String EXPIRES_AT = "expiracy_date";
         public static final String FILE_KEY = "artifact";
         public static final String HEADER = "header";
+        public static final String HEXSHA = "hexsha";
         public static final String ID = "id";
         public static final String IS_ACTIVE = "is_active";
+        public static final String LATEST_COMMIT = "latest_commit";
         public static final String LATITUDE = "latitude";
         public static final String LONGITUDE = "longitude";
         public static final String MESSAGE = "message";
@@ -578,6 +588,7 @@ public final class SpeleoDBConstants {
         public static final String PASSWORD = "password";
         public static final String PERMISSION = "permission";
         public static final String PERMISSION_WEB_VIEWER = "WEB_VIEWER";
+        public static final String PROJECT = "project";
         public static final String PROJECT_TYPE = "type";
         public static final String SOFTWARE = "software";
         public static final String TITLE = "title";

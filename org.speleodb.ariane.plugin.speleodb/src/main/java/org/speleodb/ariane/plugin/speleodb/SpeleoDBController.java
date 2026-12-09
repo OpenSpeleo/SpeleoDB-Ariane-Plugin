@@ -1432,6 +1432,7 @@ public class SpeleoDBController implements Initializable {
                     }
                     String projectName = project.getString(JSON_FIELDS.NAME);
                     logger.info("Import loaded successfully: " + projectName);
+                    speleoDBService.beginProjectEditing(project);
 
                     checkAndUpdateSpeleoDBId(project);
                     listProjects();
@@ -1499,7 +1500,7 @@ public class SpeleoDBController implements Initializable {
      */
     @FXML
     public void onHandleAuthentication(ActionEvent actionEvent) throws URISyntaxException, IOException, InterruptedException {
-        if (replacementInProgress.get() || surveyLoader.awaitingHost()) {
+        if (replacementInProgress.get() || uploadInProgress.get() || surveyLoader.awaitingHost()) {
             showErrorAnimation(SpeleoDBConstants.TML.BUSY);
             return;
         }
@@ -1968,6 +1969,9 @@ public class SpeleoDBController implements Initializable {
             }
             return true;
         }, () -> {
+            if (hasWriteAccess) {
+                speleoDBService.beginProjectEditing(project);
+            }
             showProjectActions(project, hasWriteAccess);
             pendingOpenLock = null;
             replacementInProgress.set(false);
@@ -2306,6 +2310,9 @@ public class SpeleoDBController implements Initializable {
                         MESSAGES.PROJECT_NOT_MODIFIED_WITH_HINT
                     );
                     SpeleoDBTooltips.showError(MESSAGES.PROJECT_UPLOAD_NOT_MODIFIED);
+                } else if (e instanceof SpeleoDBService.UploadAccessException) {
+                    showErrorAnimation("Upload Failed");
+                    SpeleoDBModals.showError("Upload Failed", getSafeErrorMessage(e));
                 } else if (uploadUrl != null) {
                     String msg;
                     String animText;

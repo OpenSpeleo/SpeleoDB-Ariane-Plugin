@@ -1,5 +1,7 @@
 package org.speleodb.ariane.plugin.speleodb;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -12,6 +14,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -23,7 +26,11 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.io.TempDir;
+import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.JSON_FIELDS;
+import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.MESSAGES;
 
+import jakarta.json.Json;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonObject;
 
@@ -337,7 +344,7 @@ public class SpeleoDBAPITest {
 
     @Test
     @Order(9)
-    @DisplayName("Round-trip Testing - Standard Project Upload/Download")
+    @DisplayName("Round-trip Testing - Upload reacquires a released project lock")
     void testStandardProjectRoundTrip() throws Exception {
         assumeFalse(skipTests, "API tests are disabled or misconfigured");
         // Authentication is handled by @BeforeEach
@@ -348,6 +355,7 @@ public class SpeleoDBAPITest {
         // Acquire mutex first
         boolean acquired = retryOperation(() -> service.acquireOrRefreshProjectMutex(testProject));
         assertTrue(acquired, "Should be able to acquire test project mutex");
+        service.beginProjectEditing(testProject);
 
         // Create fixture and use real TML file
         TestFixtures.ProjectFixture fixture = TestFixtures.createProjectFixture().withRealTmlFile();
@@ -358,14 +366,18 @@ public class SpeleoDBAPITest {
             String originalChecksum = TestFixtures.calculateChecksum(originalTmlFile);
             System.out.println("  Original file checksum: " + originalChecksum.substring(0, 16) + "...");
 
-            // Upload the file
+            assertThat(service.releaseProjectMutex(testProject))
+                    .as("The server releases the project lock before upload")
+                    .isTrue();
+
+            // Upload the file without explicitly reacquiring the lock.
             String uploadMessage = TestFixtures.generateUploadMessage();
             System.out.println("  Uploading real TML file...");
             long uploadStart = System.currentTimeMillis();
 
             assertDoesNotThrow(() -> {
                 retryOperation(() -> {
-                    service.uploadProject(uploadMessage, testProject);
+                    service.uploadProject(uploadMessage, testProject, originalTmlFile, service::isAuthenticated);
                     return null;
                 });
             }, "Project upload should not throw exception");
@@ -504,6 +516,62 @@ public class SpeleoDBAPITest {
             if (Files.exists(originalTmlFile)) {
                 Files.delete(originalTmlFile);
             }
+        }
+    }
+
+    @Test
+    @Order(11)
+    @DisplayName("Upload reports when SpeleoDB refuses the project lock")
+    void testUploadWhenLockIsRefused(@TempDir Path directory) throws Exception {
+        assumeFalse(skipTests, "API tests are disabled or misconfigured");
+        JsonObject missingProject = Json.createObjectBuilder()
+                .add(JSON_FIELDS.ID, UUID.randomUUID().toString())
+                .build();
+        Path source = Files.write(directory.resolve("survey.tml"),
+                TestFixtures.surveyArchive("<SurveyData><Type>START</Type></SurveyData>"));
+
+        assertThatThrownBy(() -> service.uploadProject("Survey update", missingProject, source, service::isAuthenticated))
+                .isInstanceOf(SpeleoDBService.UploadAccessException.class)
+                .hasMessageContaining(MESSAGES.UPLOAD_LOCK_FAILED)
+                .hasMessageContaining(MESSAGES.UPLOAD_LOCK_CHECK_HINT);
+    }
+
+    @Test
+    @Order(12)
+    @DisplayName("Upload preserves the server revision after an intervening edit")
+    void testUploadRefusesAnInterveningRevision(@TempDir Path directory) throws Exception {
+        assumeFalse(skipTests, "API tests are disabled or misconfigured");
+        assertThat(testProject).as("The staging project must exist").isNotNull();
+
+        SpeleoDBService otherSession = new SpeleoDBService(testController);
+        otherSession.authenticate(null, null, TestEnvironmentConfig.get(TestEnvironmentConfig.SPELEODB_OAUTH_TOKEN),
+                TestEnvironmentConfig.get(TestEnvironmentConfig.SPELEODB_INSTANCE_URL));
+        Path otherRevision = Files.write(directory.resolve("other.tml"),
+                TestFixtures.surveyArchive("<SurveyData><Name>Remote</Name><Type>START</Type></SurveyData>"));
+        Path localRevision = Files.write(directory.resolve("local.tml"),
+                TestFixtures.surveyArchive("<SurveyData><Name>Local</Name><Type>START</Type></SurveyData>"));
+
+        try {
+            assertThat(service.acquireOrRefreshProjectMutex(testProject)).isTrue();
+            service.beginProjectEditing(testProject);
+            assertThat(otherSession.releaseProjectMutex(testProject)).isTrue();
+            assertThat(otherSession.acquireOrRefreshProjectMutex(testProject)).isTrue();
+            otherSession.uploadProject("Intervening revision", testProject, otherRevision);
+            assertThat(otherSession.releaseProjectMutex(testProject)).isTrue();
+
+            assertThatThrownBy(() -> service.uploadProject("Stale edit", testProject, localRevision, service::isAuthenticated))
+                    .isInstanceOf(SpeleoDBService.UploadAccessException.class)
+                    .hasMessageContaining(MESSAGES.UPLOAD_PROJECT_CHANGED)
+                    .hasMessageContaining(MESSAGES.UPLOAD_REOPEN_HINT);
+            Path downloaded = service.downloadProject(testProject);
+            try {
+                assertThat(downloaded).hasSameBinaryContentAs(otherRevision);
+            } finally {
+                Files.deleteIfExists(downloaded);
+            }
+        } finally {
+            otherSession.logout();
+            service.releaseProjectMutex(testProject);
         }
     }
 
