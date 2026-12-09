@@ -14,6 +14,9 @@ details are intentionally omitted.
 
 ### Fixes
 
+- Ariane now restores released project locks before uploading. If the lock is
+  unavailable or the project changed on SpeleoDB, Ariane explains why the upload
+  stopped and keeps your local changes. `d8f0a1b`
 - When Ariane fails to load a survey, the plugin shows the error until you
   dismiss it and prevents uploads while the active survey is uncertain.
   `e15493e`
