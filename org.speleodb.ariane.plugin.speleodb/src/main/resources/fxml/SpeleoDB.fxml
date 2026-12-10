@@ -18,6 +18,7 @@
 <?import javafx.scene.layout.AnchorPane?>
 <?import javafx.scene.layout.ColumnConstraints?>
 <?import javafx.scene.layout.GridPane?>
+<?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.RowConstraints?>
 <?import javafx.scene.layout.VBox?>
 <?import javafx.scene.text.Font?>
@@ -181,7 +182,13 @@
 					<content>
 						<AnchorPane minHeight="0.0" minWidth="0.0" prefHeight="180.0" prefWidth="200.0" styleClass="aggregator">
 							<children>
-								<ListView fx:id="projectListView" prefHeight="200.0" prefWidth="200.0" AnchorPane.bottomAnchor="116.0" AnchorPane.leftAnchor="8.0" AnchorPane.rightAnchor="8.0" AnchorPane.topAnchor="8.0" />
+								<VBox spacing="6.0" AnchorPane.bottomAnchor="116.0" AnchorPane.leftAnchor="8.0" AnchorPane.rightAnchor="8.0" AnchorPane.topAnchor="8.0">
+									<HBox spacing="4.0">
+										<TextField fx:id="projectSearchField" accessibleText="Search projects by name" promptText="Search projects by name" HBox.hgrow="ALWAYS" />
+										<Button fx:id="clearProjectSearchButton" text="Clear" accessibleText="Clear project search" visible="false" managed="false" />
+									</HBox>
+									<ListView fx:id="projectListView" minHeight="0.0" VBox.vgrow="ALWAYS" />
+								</VBox>
 								<!-- Sorting buttons -->
 								<GridPane AnchorPane.bottomAnchor="80.0" AnchorPane.leftAnchor="8.0" AnchorPane.rightAnchor="8.0">
 									<columnConstraints>

@@ -1,6 +1,7 @@
 package org.speleodb.ariane.plugin.speleodb;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import com.arianesline.ariane.plugin.api.Plugin;
 
@@ -242,8 +243,13 @@ public final class SpeleoDBConstants {
         public static final int OAUTH_TOKEN_LENGTH = 40;
     }
 
+    static final Pattern PROJECT_NAME_SEPARATORS =
+            Pattern.compile("[\\p{P}\\p{Z}\\s]+");
+
     // ==================== UI MESSAGES ====================
     public static final class MESSAGES {
+        public static final String NO_PROJECTS = "No projects";
+        public static final String NO_MATCHING_PROJECTS = "No matching projects";
         public static final String UNSAVED_PROJECT_CHANGES = "Save your current survey before creating or opening another project.";
         public static final String PROJECT_PANE_TITLE = "Project: `%s`.";
         public static final String PROJECT_EDITING_STATUS = "You are currently editing this project.\nClose Ariane to unlock the project.";

@@ -55,6 +55,9 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.beans.value.ObservableValue;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
@@ -157,6 +160,12 @@ public class SpeleoDBController implements Initializable {
     private Button reloadProjectButton;
     @FXML
     private ListView<Button> projectListView;
+    @FXML
+    private TextField projectSearchField;
+    @FXML
+    private Button clearProjectSearchButton;
+    private static final Object PROJECT_SEARCH_KEY = new Object();
+    private final ObservableList<Button> projectButtons = FXCollections.observableArrayList();
     @FXML
     private Button createNewProjectButton;
     @FXML
@@ -972,6 +981,7 @@ public class SpeleoDBController implements Initializable {
 
         Platform.runLater(() -> {
             setupUI();
+            setupProjectSearch();
             setupKeyboardShortcuts();
             setupVersionDisplay();
             setupShutdownHook();
@@ -1309,7 +1319,8 @@ public class SpeleoDBController implements Initializable {
 
         // Clear cached project list and UI
         cachedProjectList = null;
-        projectListView.getItems().clear();
+        projectButtons.clear();
+        projectSearchField.clear();
 
         // Update UI state for disconnected mode
         connectionButton.setText("CONNECT");
@@ -1521,6 +1532,37 @@ public class SpeleoDBController implements Initializable {
 
     // -------------------------- Project Listing -------------------------- //
 
+    void setupProjectSearch() {
+        projectButtons.clear();
+        FilteredList<Button> matches = new FilteredList<>(projectButtons);
+        projectListView.setItems(matches);
+        Label emptyMessage = new Label(MESSAGES.NO_PROJECTS);
+        projectListView.setPlaceholder(emptyMessage);
+        clearProjectSearchButton.visibleProperty().bind(projectSearchField.textProperty().isNotEmpty());
+        clearProjectSearchButton.managedProperty().bind(clearProjectSearchButton.visibleProperty());
+        clearProjectSearchButton.setOnAction(event -> {
+            projectSearchField.clear();
+            projectSearchField.requestFocus();
+        });
+        projectSearchField.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ESCAPE && !projectSearchField.getText().isEmpty()) {
+                projectSearchField.clear();
+                event.consume();
+            }
+        });
+        projectSearchField.textProperty().addListener((observable, previous, text) -> {
+            String query = normalizeProjectName(text);
+            emptyMessage.setText(query.isEmpty() ? MESSAGES.NO_PROJECTS : MESSAGES.NO_MATCHING_PROJECTS);
+            matches.setPredicate(query.isEmpty() ? null
+                    : button -> ((String) button.getProperties().get(PROJECT_SEARCH_KEY)).contains(query));
+        });
+    }
+
+    private static String normalizeProjectName(String name) {
+        return SpeleoDBConstants.PROJECT_NAME_SEPARATORS.matcher(name.toLowerCase(Locale.ROOT))
+                .replaceAll(" ").trim();
+    }
+
     /**
      * Creates a Button to represent a SpeleoDB project with specific actions.
      *
@@ -1541,7 +1583,8 @@ public class SpeleoDBController implements Initializable {
         // Define the action handler for button clicks.
         button.setOnAction(event -> selectProject(projectItem));
 
-        // Store project metadata as user data for later retrieval.
+        // Normalize once per card so typing only scans cached search keys.
+        button.getProperties().put(PROJECT_SEARCH_KEY, normalizeProjectName(projectItem.getString(JSON_FIELDS.NAME)));
         button.setUserData(projectItem);
         return button;
     }
@@ -1604,47 +1647,44 @@ public class SpeleoDBController implements Initializable {
      * Used by both refresh and sort operations to ensure consistent behavior.
      */
     private void rebuildProjectListFromCache() {
-        if (cachedProjectList == null) {
-            logger.info("No cached project data available");
-            return;
+        Platform.runLater(() -> {
+            JsonArray projectList = cachedProjectList;
+            if (projectList != null) {
+                displayProjects(projectList);
+            }
+        });
+    }
+
+    void displayProjects(JsonArray projectList) {
+        List<JsonObject> projects = new ArrayList<>(projectList.getValuesAs(JsonObject.class));
+
+        // Sort projects based on current sort mode
+        if (currentSortMode == SortMode.BY_NAME) {
+            projects.sort(Comparator.comparing(project ->
+                project.getString(JSON_FIELDS.NAME, "").toLowerCase(Locale.ROOT)));
+            logger.debug("Projects sorted by name (A-Z)");
+        } else { // BY_DATE
+            projects.sort(Comparator.comparing((JsonObject project) ->
+                project.getString("modified_date", "")).reversed()); // Most recent first
+            logger.debug("Projects sorted by modified_date (newest first)");
         }
 
-        Platform.runLater(() -> {
-            // Clean up property bindings to prevent memory leaks
-            for (Button button : projectListView.getItems()) {
-                button.prefWidthProperty().unbind();
-            }
-            projectListView.getItems().clear();
+        // Create UI elements for sorted projects
+        List<Button> buttons = new ArrayList<>(projects.size());
+        for (JsonObject projectItem : projects) {
+            VBox card = createProjectCard(projectItem);
+            Button button = createProjectButton(card, projectItem);
+            buttons.add(button);
+        }
+        for (Button button : projectButtons) {
+            button.prefWidthProperty().unbind();
+        }
+        projectButtons.setAll(buttons);
 
-            // Convert JsonArray to List for sorting
-            List<JsonObject> projects = new ArrayList<>();
-            for (JsonValue jsonValue : cachedProjectList) {
-                projects.add(jsonValue.asJsonObject());
-            }
+        // Update button styles to reflect current sort mode
+        updateSortButtonStyles();
 
-            // Sort projects based on current sort mode
-            if (currentSortMode == SortMode.BY_NAME) {
-                projects.sort(Comparator.comparing(project ->
-                    project.getString("name", "").toLowerCase(Locale.ROOT)));
-                logger.debug("Projects sorted by name (A-Z)");
-            } else { // BY_DATE
-                projects.sort(Comparator.comparing((JsonObject project) ->
-                    project.getString("modified_date", "")).reversed()); // Most recent first
-                logger.debug("Projects sorted by modified_date (newest first)");
-            }
-
-            // Create UI elements for sorted projects
-            for (JsonObject projectItem : projects) {
-                VBox card = createProjectCard(projectItem);
-                Button button = createProjectButton(card, projectItem);
-                projectListView.getItems().add(button);
-            }
-
-            // Update button styles to reflect current sort mode
-            updateSortButtonStyles();
-
-            logger.debug("Project list rebuilt with " + projects.size() + " projects");
-        });
+        logger.debug("Project list rebuilt with " + projects.size() + " projects");
     }
 
     private void listProjects(Boolean resetUILoadingState) {
