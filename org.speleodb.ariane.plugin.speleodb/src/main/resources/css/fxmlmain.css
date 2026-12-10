@@ -181,25 +181,28 @@
 }
 /* Four fixed destinations share the width from the first layout, including during resize. */
 .workspace-nav { -fx-padding: 0; }
-.workspace-nav > .tab-header-area { -fx-padding: 0; }
-.workspace-nav > .tab-header-area > .headers-region { -fx-translate-x: 8; }
+/* Offset the JavaFX skin's 10px overflow allowance, then align the headers
+   with the 2px inset used by the panel content. */
+.workspace-nav > .tab-header-area { -fx-padding: 0 0 0 -10; }
+.workspace-nav > .tab-header-area > .headers-region { -fx-translate-x: 12; }
+/* Preserve fractional widths both when measuring each tab and laying out the row. */
+.workspace-nav > .tab-header-area > .headers-region,
+.workspace-nav > .tab-header-area > .headers-region > .tab { -fx-snap-to-pixel: false; }
 .workspace-nav > .tab-header-area > .control-buttons-tab { -fx-pref-width: 0; }
 .workspace-nav .tab {
     -fx-background-color: -sdb-header;
     -fx-padding: 8 0;
-    -fx-border-width: 0 0 3 0;
-    -fx-border-color: transparent;
+    -fx-border-width: 0;
     -fx-background-radius: 0;
     -fx-cursor: hand;
 }
 .workspace-nav .tab-label { -fx-text-fill: -sdb-muted; -fx-font-size: 13px; }
 .workspace-nav .tab:hover { -fx-background-color: -sdb-secondary; }
-.workspace-nav .tab:selected {
-    -fx-background-color: -sdb-selected;
-    -fx-border-color: -sdb-focus;
-}
+.workspace-nav .tab:selected { -fx-background-color: -sdb-selected; }
 .workspace-nav .tab:selected .tab-label { -fx-text-fill: white; -fx-font-weight: bold; }
-.workspace-nav:focused .tab:selected .focus-indicator { -fx-border-color: -sdb-focus; }
+.workspace-nav .tab:selected .focus-indicator { -fx-border-width: 0; }
+.workspace-nav:focus-visible .tab:selected { -fx-background-color: -sdb-primary; }
+.workspace-nav:focus-visible .tab:selected .tab-label { -fx-text-fill: -sdb-on-primary; }
 .workspace-nav .tab:disabled { -fx-opacity: 0.55; }
 .panel-scroll { -fx-padding: 0; }
 .workspace-nav > .tab-content-area { -fx-padding: 14 0 0; }
@@ -318,7 +321,7 @@
 .sdb-panel .scroll-bar:vertical .thumb:pressed { -fx-background-color: -sdb-focus; }
 .sdb-panel .scroll-bar:vertical .increment-arrow,
 .sdb-panel .scroll-bar:vertical .decrement-arrow { -fx-background-color: -sdb-muted; }
-.brand-row { -fx-padding: 0 8; }
+.brand-row { -fx-padding: 0 2; }
 .version-label { -fx-text-fill: -sdb-muted; -fx-font-size: 11px; }
 .operation-status {
     -fx-background-color: -sdb-header;

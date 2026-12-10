@@ -48,7 +48,7 @@
 			AnchorPane.bottomAnchor="3" AnchorPane.leftAnchor="8" AnchorPane.rightAnchor="8" AnchorPane.topAnchor="47">
 			<StackPane minHeight="200" minWidth="0">
 				<TabPane fx:id="navigation" minWidth="0"
-					tabMinWidth="${(navigation.width - 16.0) / 4.0}" tabMaxWidth="${navigation.tabMinWidth}" tabClosingPolicy="UNAVAILABLE" styleClass="workspace-nav">
+					tabMinWidth="${(navigation.width - 4.0) / 4.0}" tabMaxWidth="${navigation.tabMinWidth}" tabClosingPolicy="UNAVAILABLE" styleClass="workspace-nav">
 					<tabs>
 						<Tab fx:id="accountTab" text="Account">
 							<content>
