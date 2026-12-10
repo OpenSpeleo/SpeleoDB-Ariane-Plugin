@@ -8,6 +8,9 @@ details are intentionally omitted.
 
 ### Features
 
+- Find projects as you type, even with a partial name, different capitalization,
+  or spaces in place of dashes and underscores. `0d5e857`
+
 ### UI/UX
 
 ### Performance
