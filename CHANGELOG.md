@@ -8,10 +8,11 @@ details are intentionally omitted.
 
 ### Features
 
-- Find projects as you type, even with a partial name, different capitalization,
-  or spaces in place of dashes and underscores. `0d5e857`
+- Project search added to the project listing. `bd2b90f`
 
 ### UI/UX
+
+- Full redesign to adopt SpeleoDB.org visual identity. `43cb4bf`
 
 ### Performance
 
