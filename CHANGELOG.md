@@ -18,6 +18,8 @@ details are intentionally omitted.
 
 ### Fixes
 
+- The SpeleoDB sidebar keeps your chosen width when you maximize or restore
+  Ariane. `641dd711`
 - Ariane now restores released project locks before uploading. If the lock is
   unavailable or the project changed on SpeleoDB, Ariane explains why the upload
   stopped and keeps your local changes. `d8f0a1b`
