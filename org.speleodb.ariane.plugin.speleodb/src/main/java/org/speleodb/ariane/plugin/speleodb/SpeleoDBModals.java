@@ -9,6 +9,7 @@ import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.MESSAGES;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.STYLES;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.STYLES.MATERIAL_COLORS;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.TIMINGS;
+import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.UPLOAD;
 
 import javafx.animation.FadeTransition;
 import javafx.animation.KeyFrame;
@@ -26,9 +27,14 @@ import javafx.scene.control.Hyperlink;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputControl;
+import javafx.scene.control.TextFormatter;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
@@ -60,10 +66,6 @@ public class SpeleoDBModals {
                 // Preload CSS once so subsequent dialogs don't pay parsing cost
                 Dialog<Void> d = new Dialog<>();
                 DialogPane pane = d.getDialogPane();
-                String css = SpeleoDBModals.class.getResource(STYLES.MAIN_CSS_PATH).toExternalForm();
-                if (pane.getStylesheets().stream().noneMatch(s -> s.equals(css))) {
-                    pane.getStylesheets().add(css);
-                }
                 applyMaterialDesignStyling(pane);
                 cssPreWarmed = true;
                 logger.debug("Modal CSS pre-warmed");
@@ -130,11 +132,11 @@ public class SpeleoDBModals {
 
                 // Apply identical styling to both buttons
                 applyIdenticalButton(posBtn, MATERIAL_COLORS.INFO, MATERIAL_COLORS.INFO_DARK, buttonWidth);
-                applyIdenticalButton(negBtn, "#9E9E9E", "#757575", buttonWidth);
+                applyIdenticalButton(negBtn, MATERIAL_COLORS.SECONDARY, MATERIAL_COLORS.SECONDARY_DARK, buttonWidth);
             }
 
             // Fix button centering across full modal width
-            applyCenteredButtonBar(alert.getDialogPane());
+
         });
 
         Optional<ButtonType> result = alert.showAndWait();
@@ -184,11 +186,8 @@ public class SpeleoDBModals {
         pane.setGraphic(null);
         pane.setPrefWidth(DIMENSIONS.DIALOG_PREF_WIDTH);
 
-        Label heading = new Label(title);
-        heading.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
-        heading.setWrapText(true);
         Label detail = new Label(message);
-        detail.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+        detail.getStyleClass().add("dialog-message");
         detail.setWrapText(true);
         detail.setMinHeight(Region.USE_PREF_SIZE);
         Window owner = alert.getOwner();
@@ -200,15 +199,14 @@ public class SpeleoDBModals {
         details.setFitToWidth(true);
         details.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         details.setMaxHeight(bounds.getHeight() / 2);
-        details.setStyle(STYLES.SURVEY_ERROR_DETAILS);
-        VBox content = new VBox(heading, details);
-        content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
+        VBox content = new VBox(details);
+        content.getStyleClass().add("dialog-content");
         pane.setContent(content);
 
         ButtonType dismiss = new ButtonType(DIALOGS.BUTTON_DISMISS, ButtonBar.ButtonData.CANCEL_CLOSE);
         alert.getButtonTypes().setAll(dismiss);
         applyPerfectMaterialButton((Button) pane.lookupButton(dismiss), MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK);
-        applyCenteredButtonBar(pane);
+
         alert.setOnShown(event -> Platform.runLater(() -> {
             if (!alert.isShowing()) {
                 return;
@@ -282,7 +280,7 @@ public class SpeleoDBModals {
             if (btn != null) {
                 applyIdenticalButton(btn, MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK, 140);
             }
-            applyCenteredButtonBar(alert.getDialogPane());
+
         });
 
         alert.showAndWait();
@@ -340,7 +338,7 @@ public class SpeleoDBModals {
             if (btn != null) {
                 applyIdenticalButton(btn, color, colorDark, 140);
             }
-            applyCenteredButtonBar(alert.getDialogPane());
+
         });
 
         alert.showAndWait();
@@ -358,6 +356,16 @@ public class SpeleoDBModals {
      */
     public static void showInputDialog(String title, String header, String prompt, String defaultValue,
                                      Consumer<String> onSave, Runnable onCancel) {
+        showInputDialog(title, header, prompt, defaultValue, onSave, onCancel, false);
+    }
+
+    static void showCommitMessageDialog(String projectName, String prompt, Consumer<String> onSave, Runnable onCancel) {
+        showInputDialog(DIALOGS.SAVE_ON_SPELEODB, DIALOGS.SAVE_PROJECT_HEADER.formatted(projectName),
+                prompt, "", onSave, onCancel, true);
+    }
+
+    private static void showInputDialog(String title, String header, String prompt, String defaultValue,
+            Consumer<String> onSave, Runnable onCancel, boolean commitMessage) {
         // Always create a fresh Dialog instance to avoid carrying over window state
         Dialog<String> dialog = new Dialog<>();
         dialog.setResizable(false);
@@ -377,49 +385,35 @@ public class SpeleoDBModals {
         // Create content
         VBox content = new VBox(DIMENSIONS.DIALOG_CONTENT_SPACING);
         content.setPadding(new Insets(DIMENSIONS.DIALOG_PADDING));
-        content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
+        content.getStyleClass().add("dialog-content");
 
         // Header label
         Label headerLabel = new Label(header);
-        headerLabel.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
+        headerLabel.getStyleClass().add("dialog-title");
 
         // Input field
-        TextField inputField = new TextField(defaultValue);
+        TextInputControl inputField;
+        if (commitMessage) {
+            TextArea message = new TextArea(defaultValue);
+            message.setPrefRowCount(2);
+            message.setWrapText(true);
+            Label counter = new Label();
+            configureCommitMessageInput(message, counter);
+            content.getChildren().addAll(headerLabel, message, counter);
+            inputField = message;
+        } else {
+            TextField field = new TextField(defaultValue);
+            field.setPrefColumnCount(50);
+            content.getChildren().addAll(headerLabel, field);
+            inputField = field;
+        }
         inputField.setPromptText(prompt);
-        inputField.setStyle(
-            "-fx-font-size: 14px; " +
-            "-fx-padding: 10; " +
-            "-fx-background-radius: 4; " +
-            "-fx-border-radius: 4; " +
-            "-fx-border-color: #BDBDBD; " +
-            "-fx-border-width: 1; " +
-            "-fx-pref-column-count: 50;"  // Show about 50 characters visible
-        );
-
-        // Set preferred width to show substantial text
-        inputField.setPrefWidth(450);
-        inputField.setMaxWidth(Double.MAX_VALUE); // Allow it to grow with dialog
-
-        // Focus on hover
-        inputField.setOnMouseEntered(e ->
-            inputField.setStyle(inputField.getStyle() + "-fx-border-color: " + MATERIAL_COLORS.PRIMARY + ";")
-        );
-        inputField.setOnMouseExited(e ->
-            inputField.setStyle(inputField.getStyle() + "-fx-border-color: #BDBDBD;")
-        );
-
-        content.getChildren().addAll(headerLabel, inputField);
+        inputField.setMaxWidth(Double.MAX_VALUE);
 
         // Set content
         dialog.getDialogPane().setContent(content);
 
-        // Load CSS if not already loaded
         DialogPane dialogPane = dialog.getDialogPane();
-        if (dialogPane.getStylesheets().isEmpty()) {
-            dialogPane.getStylesheets().add(
-                SpeleoDBModals.class.getResource(STYLES.MAIN_CSS_PATH).toExternalForm()
-            );
-        }
 
         // Apply size constraints to match other modals but wider for text input
         dialogPane.setMinWidth(500); // Wider minimum for text field
@@ -438,7 +432,7 @@ public class SpeleoDBModals {
         // Handle result
         dialog.setResultConverter(dialogButton -> {
             if (dialogButton == saveButton) {
-                return inputField.getText();
+                return commitMessage ? CommitMessage.normalize(inputField.getText()) : inputField.getText();
             }
             return null;
         });
@@ -456,14 +450,18 @@ public class SpeleoDBModals {
                 int buttonWidth = Math.max(140, (int)(maxTextWidth + 50));
 
                 // Apply identical styling
-                applyIdenticalButton(saveBtn, MATERIAL_COLORS.SUCCESS, MATERIAL_COLORS.SUCCESS_DARK, buttonWidth);
-                applyIdenticalButton(cancelBtn, MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK, buttonWidth);
+                applyIdenticalButton(saveBtn, MATERIAL_COLORS.PRIMARY, MATERIAL_COLORS.PRIMARY_DARK, buttonWidth);
+                applyIdenticalButton(cancelBtn, MATERIAL_COLORS.SECONDARY, MATERIAL_COLORS.SECONDARY_DARK, buttonWidth);
 
                 // Allow Enter key to trigger Save
-                inputField.setOnAction(e -> saveBtn.fire());
+                inputField.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+                    if (event.getCode() == KeyCode.ENTER && !event.isShiftDown()) {
+                        event.consume();
+                        saveBtn.fire();
+                    }
+                });
             }
 
-            applyCenteredButtonBar(dialog.getDialogPane());
         });
 
         // Focus input field
@@ -482,24 +480,32 @@ public class SpeleoDBModals {
         }
     }
 
+    static void configureCommitMessageInput(TextArea input, Label counter) {
+        counter.setWrapText(true);
+        input.textProperty().subscribe(current ->
+                counter.setText(UPLOAD.MESSAGE_COUNT.formatted(CommitMessage.length(current))));
+        input.setTextFormatter(new TextFormatter<>(change -> {
+            if (change.isContentChange() && CommitMessage.length(change.getControlNewText()) > UPLOAD.MAX_MESSAGE_LENGTH) {
+                counter.setText(UPLOAD.MESSAGE_TOO_LONG);
+                return null;
+            }
+            return change;
+        }));
+    }
+
     /**
      * Shows a save modal dialog when Ctrl+S / Cmd+S is pressed.
      */
     public static void showSaveModal(String projectName, Consumer<String> uploadCallback, AnchorPane speleoDBAnchorPane) {
 
-        SpeleoDBModals.showInputDialog(
-            "Save Project on SpeleoDB",
-            "Save Current Project: `" + projectName + "`",
-            "What did you change?",
-            "", // Empty default value
+        showCommitMessageDialog(projectName, DIALOGS.PROMPT_SAVE_CHANGES,
             message -> {
-                String stripped = message.strip();
-                if (stripped.isEmpty()) {
+                if (message.isEmpty()) {
                     logger.info(MESSAGES.UPLOAD_MESSAGE_EMPTY);
                     SpeleoDBModals.showError(DIALOGS.TITLE_UPLOAD_MESSAGE_REQUIRED, MESSAGES.UPLOAD_MESSAGE_EMPTY);
                     SpeleoDBTooltips.showError();
                 } else {
-                    uploadCallback.accept(stripped);
+                    uploadCallback.accept(message);
                 }
             },
             () -> {
@@ -528,7 +534,7 @@ public class SpeleoDBModals {
             // Create content first to determine size based on GIF
             VBox content = new VBox(10);
             content.setAlignment(Pos.CENTER);
-            content.setStyle("-fx-background-color: white; -fx-padding: 20;");
+            content.getStyleClass().add("dialog-content");
 
             // Calculate dialog dimensions with guaranteed button space
             final int GUARANTEED_BUTTON_AREA_HEIGHT = 80; // Reserve 80px for buttons
@@ -587,19 +593,7 @@ public class SpeleoDBModals {
             }
 
             // Apply Material Design styling
-            dialogPane.setStyle(
-                "-fx-background-color: white; " +
-                "-fx-background-radius: 8; " +
-                "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 10, 0, 0, 4);"
-            );
-
-            // Load CSS if not already loaded
-            if (dialogPane.getStylesheets().isEmpty()) {
-                dialogPane.getStylesheets().add(
-                    SpeleoDBModals.class.getResource(STYLES.MAIN_CSS_PATH).toExternalForm()
-                );
-            }
-
+            applyDialogTheme(dialogPane);
             dialogPane.setContent(content);
 
             // Add buttons using JavaFX's built-in system
@@ -623,19 +617,13 @@ public class SpeleoDBModals {
                 int sharedWidth = Math.max(140, (int)(calculateTextWidth(longerText, true) + 40));
 
                 if (btn != null) {
-                    applySizedButton(btn, MATERIAL_COLORS.SUCCESS, MATERIAL_COLORS.SUCCESS_DARK, sharedWidth, 16, 10, 16);
+                    applyIdenticalButton(btn, MATERIAL_COLORS.SUCCESS, MATERIAL_COLORS.SUCCESS_DARK, sharedWidth);
                 }
                 if (suppressBtn != null) {
-                    applySizedButton(suppressBtn, MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK, sharedWidth, 16, 10, 16);
+                    applyIdenticalButton(suppressBtn, MATERIAL_COLORS.SECONDARY, MATERIAL_COLORS.SECONDARY_DARK, sharedWidth);
                 }
 
-                applyCenteredButtonBar(dialog.getDialogPane());
 
-                // Make the buttons slightly closer together for this dialog only
-                ButtonBar bar = (ButtonBar) dialog.getDialogPane().lookup(".button-bar");
-                if (bar != null) {
-                    bar.setStyle(bar.getStyle() + "-fx-spacing: 8; -fx-padding: 16 24 20 24;");
-                }
             });
 
             // Auto-close timer
@@ -759,7 +747,7 @@ public class SpeleoDBModals {
         }
 
         public static ButtonConfig secondary(String text, Runnable callback) {
-            return new ButtonConfig(text, callback, MATERIAL_COLORS.ERROR, MATERIAL_COLORS.ERROR_DARK, false);
+            return new ButtonConfig(text, callback, MATERIAL_COLORS.SECONDARY, MATERIAL_COLORS.SECONDARY_DARK, false);
         }
     }
 
@@ -790,20 +778,17 @@ public class SpeleoDBModals {
 
         // Create content with Material Design styling (identical to original)
         VBox content = new VBox();
-        content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
-
-        Label titleLabel = new Label(title);
-        titleLabel.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
+        content.getStyleClass().add("dialog-content");
 
         Label messageLabel = new Label(message);
-        messageLabel.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+        messageLabel.getStyleClass().add("dialog-message");
         messageLabel.setWrapText(true);
         // Use wider dimensions to accommodate long user emails, but maintain same ratio as original
         messageLabel.setMinWidth(600 - 48); // Same padding as original (48px)
         messageLabel.setPrefWidth(650 - 48);
         messageLabel.setMaxWidth(750 - 48);
 
-        content.getChildren().addAll(titleLabel, messageLabel);
+        content.getChildren().add(messageLabel);
         dialogPane.setContent(content);
 
         // Add default button
@@ -835,19 +820,16 @@ public class SpeleoDBModals {
 
         // Create content with Material Design styling
         VBox content = new VBox();
-        content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
-
-        Label titleLabel = new Label(title);
-        titleLabel.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
+        content.getStyleClass().add("dialog-content");
 
         Label messageLabel = new Label(message);
-        messageLabel.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+        messageLabel.getStyleClass().add("dialog-message");
         messageLabel.setWrapText(true);
         messageLabel.setMinWidth(DIMENSIONS.INFO_DIALOG_MIN_WIDTH - 48);
         messageLabel.setPrefWidth(DIMENSIONS.INFO_DIALOG_PREF_WIDTH - 48);
         messageLabel.setMaxWidth(DIMENSIONS.INFO_DIALOG_PREF_WIDTH - 48);
 
-        content.getChildren().addAll(titleLabel, messageLabel);
+        content.getChildren().add(messageLabel);
         dialogPane.setContent(content);
 
         // Add default button
@@ -872,7 +854,7 @@ public class SpeleoDBModals {
         dialogPane.setMinHeight(DIMENSIONS.INFO_DIALOG_MIN_HEIGHT);
         dialogPane.setPrefHeight(Region.USE_COMPUTED_SIZE);
         dialogPane.setMaxHeight(600);
-        dialogPane.setStyle(STYLES.MATERIAL_INFO_DIALOG_STYLE);
+        applyDialogTheme(dialogPane);
 
         // Note: No longer applying unified button styling since we use custom button containers
     }
@@ -889,7 +871,8 @@ public class SpeleoDBModals {
             alert.initModality(Modality.WINDOW_MODAL);
         }
         alert.setTitle(title);
-        alert.setHeaderText(null);
+        alert.setHeaderText(title);
+        alert.setGraphic(null);
         alert.setContentText(null);
         return alert;
     }
@@ -898,14 +881,16 @@ public class SpeleoDBModals {
      * Applies the common white/shadow/header-panel style to a DialogPane.
      */
     private static void applySimpleDialogStyle(DialogPane dialogPane) {
-        dialogPane.setStyle(
-            "-fx-background-color: white; " +
-            "-fx-background-radius: 8; " +
-            "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 10, 0, 0, 4);"
-        );
-        Node headerPanel = dialogPane.lookup(".header-panel");
-        if (headerPanel != null) {
-            headerPanel.setStyle("-fx-background-color: transparent; -fx-padding: 0;");
+        applyDialogTheme(dialogPane);
+    }
+
+    static void applyDialogTheme(DialogPane pane) {
+        String css = SpeleoDBModals.class.getResource(STYLES.MAIN_CSS_PATH).toExternalForm();
+        if (!pane.getStylesheets().contains(css)) {
+            pane.getStylesheets().add(css);
+        }
+        if (!pane.getStyleClass().contains("sdb-dialog")) {
+            pane.getStyleClass().add("sdb-dialog");
         }
     }
 
@@ -917,54 +902,29 @@ public class SpeleoDBModals {
      * @param color base color (hex)
      * @param colorDark hover color (hex)
      * @param width fixed width in pixels
-     * @param fontPx font size in pixels
-     * @param padV vertical padding
-     * @param padH horizontal padding
-     * @param radius background-radius in pixels
      */
     private static void applyMaterialButton(Button button, String color, String colorDark,
-                                            int width, int fontPx, int padV, int padH, int radius) {
+                                            int width) {
         if (button == null) return;
 
-        String baseStyle = String.format(
-            "-fx-background-color: %s; -fx-text-fill: white; -fx-font-size: %dpx; " +
-            "-fx-font-weight: bold; -fx-padding: %d %d; -fx-background-radius: %d; " +
-            "-fx-cursor: hand; -fx-min-width: %dpx; -fx-pref-width: %dpx; -fx-max-width: %dpx; " +
-            "-fx-effect: dropshadow(three-pass-box, %s, 4, 0, 0, 2); " +
-            "-fx-alignment: center; -fx-text-alignment: center;",
-            color, fontPx, padV, padH, radius, width, width, width,
-            convertColorToRgba(color, 0.3)
-        );
-
-        String hoverStyle = String.format(
-            "-fx-background-color: %s; -fx-text-fill: white; -fx-font-size: %dpx; " +
-            "-fx-font-weight: bold; -fx-padding: %d %d; -fx-background-radius: %d; " +
-            "-fx-cursor: hand; -fx-min-width: %dpx; -fx-pref-width: %dpx; -fx-max-width: %dpx; " +
-            "-fx-effect: dropshadow(three-pass-box, %s, 6, 0, 0, 3); " +
-            "-fx-alignment: center; -fx-text-alignment: center;",
-            colorDark, fontPx, padV, padH, radius, width, width, width,
-            convertColorToRgba(colorDark, 0.4)
-        );
-
-        button.setStyle(baseStyle);
-        button.setOnMouseEntered(e -> button.setStyle(hoverStyle));
-        button.setOnMouseExited(e -> button.setStyle(baseStyle));
+        button.setMinWidth(width);
+        button.setPrefWidth(width);
+        button.setMaxWidth(width);
+        button.getStyleClass().add("dialog-action");
+        button.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("primary"), MATERIAL_COLORS.PRIMARY.equals(color));
+        button.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("secondary"), MATERIAL_COLORS.SECONDARY.equals(color));
+        button.setStyle(STYLES.BUTTON_PALETTE.formatted(color, colorDark, convertColorToRgba(colorDark, 0.6)));
     }
 
     private static void applyPerfectMaterialButton(Button button, String color, String colorDark) {
         if (button == null) return;
         double textWidth = calculateTextWidth(button.getText(), true);
         int optimalWidth = Math.max(120, (int)(textWidth + 60));
-        applyMaterialButton(button, color, colorDark, optimalWidth, 14, 12, 20, 4);
+        applyMaterialButton(button, color, colorDark, optimalWidth);
     }
 
     private static void applyIdenticalButton(Button button, String color, String colorDark, int width) {
-        applyMaterialButton(button, color, colorDark, width, 14, 12, 20, 4);
-    }
-
-    private static void applySizedButton(Button button, String color, String colorDark,
-                                         int width, int fontPx, int padV, int padH) {
-        applyMaterialButton(button, color, colorDark, width, fontPx, padV, padH, 6);
+        applyMaterialButton(button, color, colorDark, width);
     }
 
     private static double calculateTextWidth(String text, boolean bold) {
@@ -987,23 +947,9 @@ public class SpeleoDBModals {
         return hexColor;
     }
 
-    private static void applyCenteredButtonBar(DialogPane dialogPane) {
-        Platform.runLater(() -> {
-            ButtonBar buttonBar = (ButtonBar) dialogPane.lookup(".button-bar");
-            if (buttonBar != null) {
-                buttonBar.setStyle(
-                    "-fx-padding: 16 24 20 24; -fx-alignment: center; -fx-spacing: 12; " +
-                    "-fx-background-color: #FAFAFA; -fx-border-color: #E0E0E0; -fx-border-width: 1 0 0 0;"
-                );
-            }
-        });
-    }
-
     private static void addFallbackSuccessContent(VBox content) {
         Label successLabel = new Label("🎉 Success! 🎉");
-        successLabel.setStyle(
-            "-fx-font-size: 24px; -fx-text-fill: " + MATERIAL_COLORS.SUCCESS + "; -fx-font-weight: bold;"
-        );
+        successLabel.getStyleClass().add("success-message");
         content.getChildren().add(successLabel);
     }
 

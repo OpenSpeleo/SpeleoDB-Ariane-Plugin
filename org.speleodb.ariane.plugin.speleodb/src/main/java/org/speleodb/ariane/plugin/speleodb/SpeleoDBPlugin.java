@@ -131,6 +131,7 @@ public class SpeleoDBPlugin implements DataServerPlugin {
         SpeleoDBController controller = SpeleoDBController.getInstance();
         controller.parentPlugin = this; // Set the parent plugin reference
         FXMLLoader fxmlLoader = new FXMLLoader(getClass().getResource("/fxml/SpeleoDB.fxml"));
+        fxmlLoader.setClassLoader(SpeleoDBPlugin.class.getClassLoader());
         fxmlLoader.setController(controller);
 
         try {

@@ -1,218 +1,171 @@
 package org.speleodb.ariane.plugin.speleodb;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ResourceBundle;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
 
+import com.arianesline.ariane.plugin.api.DataServerCommands;
+import com.arianesline.cavelib.api.CaveSurveyInterface;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
 import javafx.application.Platform;
-import javafx.scene.control.Button;
-import javafx.scene.control.ProgressIndicator;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Scene;
 
-/**
- * Tests for Import from Local Disk flow focusing on ordering:
- * - Project must be loaded BEFORE uploading
- * - On load failure, project must NOT be uploaded
- *
- * <p>Disabled on CI ({@code CI=true}) because every test in this class
- * instantiates JavaFX controls ({@code new ProgressIndicator()}, {@code new Button()},
- * etc.) inside {@code @BeforeEach}. Loading any {@code javafx.scene.control.*}
- * class triggers {@code Control.<clinit>} which calls
- * {@code Platform.runLater} which blocks indefinitely on a {@code CountDownLatch}
- * waiting for the FX toolkit to start -- a toolkit that cannot start on a
- * headless Linux runner without DISPLAY/Monocle. Per-method {@code assumeTrue}
- * guards do NOT help here because {@code @BeforeEach} fires before the test body.
- */
-@DisabledIfEnvironmentVariable(named = "CI", matches = "true",
-        disabledReason = "Headless CI cannot bootstrap JavaFX toolkit; @BeforeEach instantiates JavaFX controls")
+@DisplayName("Import from local disk")
 class SpeleoDBImportFlowTest {
+    @TempDir Path temp;
+    private final CountDownLatch uploadFinished = new CountDownLatch(1);
+    private final CountDownLatch importFinished = new CountDownLatch(1);
+    private SpeleoDBController controller;
+    private SpeleoDBPlugin plugin;
+    private SpeleoDBService service;
+    private JsonObject project;
+    private MockedStatic<SpeleoDBModals> modals;
+    private MockedStatic<SpeleoDBTooltips> tooltips;
 
     @BeforeAll
-    static void initFX() throws InterruptedException {
-        var ready = new CountDownLatch(1);
-        Runnable init = () -> {
-            Platform.setImplicitExit(false);
-            ready.countDown();
-        };
+    static void initFX() throws Exception {
         try {
-            Platform.startup(init);
+            Platform.startup(() -> Platform.setImplicitExit(false));
         } catch (IllegalStateException alreadyStarted) {
-            Platform.runLater(init);
+            onFx(() -> Platform.setImplicitExit(false));
         }
-        assertThat(ready.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
     }
-
-    private SpeleoDBController controller;
-    private SpeleoDBPlugin testPlugin;
-    private ProgressIndicator progress;
-    private Button uploadBtn;
 
     @BeforeEach
     void setup() throws Exception {
-        // Use a fresh controller instance via protected constructor for isolation
-        controller = new SpeleoDBController(true);
+        controller = new SpeleoDBController(true) {
+            @Override
+            public void initialize(URL location, ResourceBundle resources) {
+                setupProjectSearch();
+            }
+        };
+        plugin = new SpeleoDBPlugin() {
+            @Override
+            void dispatchSurveySave(Scene scene) { /* Ariane owns the save action. */ }
+        };
+        controller.parentPlugin = plugin;
+        service = mock(SpeleoDBService.class);
+        when(service.isAuthenticated()).thenReturn(true);
+        when(service.getSDBInstance()).thenReturn("https://test.example.com");
+        when(service.listProjects()).thenReturn(Json.createArrayBuilder().build());
+        field("speleoDBService").set(controller, service);
+        project = Json.createObjectBuilder().add("id", "test-project-import")
+                .add("name", "Import Flow Project").add("permission", "ADMIN").build();
+        field("currentProject").set(controller, project);
 
-        // Stub UI nodes to prevent NPEs when setUILoadingState runs
-        progress = new ProgressIndicator();
-        uploadBtn = new Button();
+        onFx(() -> {
+            modals = mockStatic(SpeleoDBModals.class);
+            tooltips = mockStatic(SpeleoDBTooltips.class);
+            var loader = new FXMLLoader(getClass().getResource(SpeleoDBConstants.PATHS.SPELEODB_FXML));
+            loader.setController(controller);
+            loader.load();
+            ((CountDownLatch) field("fxmlInitializedLatch").get(controller)).countDown();
+            var progress = controller.serverProgressIndicator;
+            progress.visibleProperty().addListener((_, _, visible) -> {
+                if (!visible) {
+                    if (SpeleoDBConstants.LoadingState.UPLOADING.label.equals(progress.getAccessibleText())) {
+                        uploadFinished.countDown();
+                    } else if (SpeleoDBConstants.LoadingState.IMPORTING.label.equals(progress.getAccessibleText())) {
+                        importFinished.countDown();
+                    }
+                }
+            });
+        });
+    }
 
-        setPrivateField(controller, "serverProgressIndicator", progress);
-        setPrivateField(controller, "uploadButton", uploadBtn);
-        setPrivateField(controller, "uploadMessageTextField", new javafx.scene.control.TextField());
-        setPrivateField(controller, "projectListView", new javafx.scene.control.ListView<>());
-        setPrivateField(controller, "createNewProjectButton", new Button());
-        setPrivateField(controller, "refreshProjectsButton", new Button());
-        setPrivateField(controller, "sortByNameButton", new Button());
-        setPrivateField(controller, "sortByDateButton", new Button());
-        setPrivateField(controller, "projectsListingPane", new javafx.scene.control.TitledPane());
-        setPrivateField(controller, "projectActionsPane", new javafx.scene.control.TitledPane());
-
-        // Count down the FXML latch so setUILoadingState doesn't block for 10 seconds
-        java.util.concurrent.CountDownLatch fxmlLatch =
-                (java.util.concurrent.CountDownLatch) getPrivateField(controller, "fxmlInitializedLatch");
-        fxmlLatch.countDown();
-
-        // Assign a test plugin and ensure LOAD events set a dummy survey in tests
-        testPlugin = new SpeleoDBPlugin();
-        controller.parentPlugin = testPlugin;
-
-        // Set a current project
-        JsonObject project = Json.createObjectBuilder()
-            .add("id", "test-project-import")
-            .add("name", "Import Flow Project")
-            .add("permission", "ADMIN")
-            .build();
-        setPrivateField(controller, "currentProject", project);
+    @AfterEach
+    void cleanup() throws Exception {
+        plugin.executorService.shutdownNow();
+        onFx(() -> {
+            if (modals != null) modals.close();
+            if (tooltips != null) tooltips.close();
+        });
     }
 
     @Test
     @DisplayName("Should load project before uploading on successful import")
     void shouldLoadBeforeUploadOnSuccess() throws Exception {
-        AtomicInteger stage = new AtomicInteger(0); // 0 = start, 1 = loaded, 2 = uploaded
-        CountDownLatch uploadLatch = new CountDownLatch(1);
-
-        SpeleoDBService fakeService = new SpeleoDBService(controller) {
-            @Override
-            public String getSDBInstance() { return "http://localhost"; }
-            @Override
-            public void uploadProject(String message, jakarta.json.JsonObject project, java.nio.file.Path source,
-                    java.util.function.BooleanSupplier contextValid) {
-                stage.compareAndSet(1, 2);
-                uploadLatch.countDown();
-            }
-        };
-        setPrivateField(controller, "speleoDBService", fakeService);
-
-        SpeleoDBPlugin orderingPlugin = new SpeleoDBPlugin();
-        orderingPlugin.getCommandProperty().addListener((obs, o, n) -> {
-            if (n != null && n.equals(com.arianesline.ariane.plugin.api.DataServerCommands.LOAD.name())) {
-                stage.compareAndSet(0, 1);
-                orderingPlugin.setSurvey(new com.arianesline.cavelib.api.CaveSurveyInterface() {
-                    @Override public String getExtraData() { return ""; }
-                    @Override public void setExtraData(String data) {}
-                    @SuppressWarnings("NonApiType") // The host API requires ArrayList as its return type.
-                    @Override public java.util.ArrayList<com.arianesline.cavelib.api.SurveyDataInterface> getSurveyDataInterface() { return new java.util.ArrayList<>(); }
-                    @Override public String getDescription() { return ""; }
-                    @Override public String getGeoCoding() { return ""; }
-                    @Override public String getCaveName() { return ""; }
-                    @Override public String getUnit() { return ""; }
-                    @Override public void setUnit(String unit) {}
-                    @Override public Boolean getUseMagneticAzimuth() { return false; }
-                    @Override public int addStation(String sectionname, String explorer, java.time.LocalDate datetime, String nomstation,
-                                              double direction, double length, double depthin, double depth, int fromid, int toid, String type, javafx.scene.paint.Color color,
-                                              double longitude, double latitude,
-                                              double up, double down, double left, double right, String comment, String profiletype, boolean islocked) { return 0; }
-                });
+        CaveSurveyInterface importedSurvey = mock(CaveSurveyInterface.class);
+        when(importedSurvey.getExtraData()).thenReturn("");
+        plugin.getCommandProperty().addListener((_, _, command) -> {
+            if (DataServerCommands.LOAD.name().equals(command)) {
+                plugin.setSurvey(importedSurvey);
+                plugin.getCommandProperty().set(DataServerCommands.DONE.name());
             }
         });
-        controller.parentPlugin = orderingPlugin;
+        AtomicBoolean uploadedImportedSurvey = new AtomicBoolean();
+        doAnswer(call -> {
+            uploadedImportedSurvey.set(importedSurvey == plugin.getSurvey()
+                    && plugin.getSurveyFile().toPath().equals(call.getArgument(2)));
+            return null;
+        }).when(service).uploadProject(eq("test message"), eq(project), any(), any());
 
-        File tempTml = createValidTmlZip("import-order");
-
-        Method method = SpeleoDBController.class.getDeclaredMethod("performImportUploadAndLoad", File.class, String.class);
-        method.setAccessible(true);
-        method.invoke(controller, tempTml, "test message");
-
-        assertThat(uploadLatch.await(10, java.util.concurrent.TimeUnit.SECONDS))
-            .as("Upload should complete within timeout")
-            .isTrue();
-        assertThat(stage.get())
-            .as("Should follow order: start(0) -> loaded(1) -> uploaded(2)")
-            .isEqualTo(2);
+        importFile();
+        assertThat(uploadFinished.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(uploadedImportedSurvey.get()).isTrue();
     }
 
     @Test
     @DisplayName("Should not upload project when load fails")
     void shouldNotUploadWhenLoadFails() throws Exception {
-        AtomicInteger uploadCallCount = new AtomicInteger(0);
-
-        SpeleoDBService trackingService = new SpeleoDBService(controller) {
-            @Override
-            public void uploadProject(String message, jakarta.json.JsonObject project, java.nio.file.Path source,
-                    java.util.function.BooleanSupplier contextValid) {
-                uploadCallCount.incrementAndGet();
-            }
-        };
-        setPrivateField(controller, "speleoDBService", trackingService);
-
-        SpeleoDBPlugin failPlugin = new SpeleoDBPlugin();
-        failPlugin.getCommandProperty().addListener((obs, o, n) -> {
-            if (n != null && n.equals(com.arianesline.ariane.plugin.api.DataServerCommands.LOAD.name())) {
-                // Interrupt the executor thread to make loadSurveyAsync fail quickly
-                // instead of waiting for the full 10-second timeout.
-                failPlugin.executorService.shutdownNow();
+        plugin.getCommandProperty().addListener((_, _, command) -> {
+            if (DataServerCommands.LOAD.name().equals(command)) {
+                plugin.getCommandProperty().set(SpeleoDBConstants.TML.FAILED + ": host rejected the survey");
             }
         });
-        controller.parentPlugin = failPlugin;
 
-        File tempTml = createValidTmlZip("import-fail");
+        importFile();
+        assertThat(importFinished.await(10, TimeUnit.SECONDS)).isTrue();
+        verify(service, never()).uploadProject(any(), any(), any(), any());
+    }
 
+    private void importFile() throws Exception {
+        Path file = Files.write(temp.resolve("survey.tml"), TestFixtures.surveyArchive(""));
         Method method = SpeleoDBController.class.getDeclaredMethod("performImportUploadAndLoad", File.class, String.class);
         method.setAccessible(true);
-        method.invoke(controller, tempTml, "msg");
-
-        // Allow async error path to complete
-        Thread.sleep(1000);
-        assertThat(uploadCallCount.get())
-            .as("Upload should not be called when load fails")
-            .isZero();
+        method.invoke(controller, file.toFile(), "test message");
     }
 
-    private static File createValidTmlZip(String prefix) throws Exception {
-        File tempTml = File.createTempFile(prefix, ".tml");
-        tempTml.deleteOnExit();
-        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(tempTml))) {
-            zos.putNextEntry(new ZipEntry("Data.xml"));
-            zos.write("<CaveFile><Data/></CaveFile>".getBytes(StandardCharsets.UTF_8));
-            zos.closeEntry();
-        }
-        return tempTml;
+    private static Field field(String name) throws ReflectiveOperationException {
+        Field field = SpeleoDBController.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
-    private static void setPrivateField(Object target, String fieldName, Object value) throws Exception {
-        Field f = target.getClass().getDeclaredField(fieldName);
-        f.setAccessible(true);
-        f.set(target, value);
+    private static void onFx(FxAction action) throws Exception {
+        FutureTask<Void> task = new FutureTask<>(() -> { action.run(); return null; });
+        Platform.runLater(task);
+        task.get(10, TimeUnit.SECONDS);
     }
 
-    private static Object getPrivateField(Object target, String fieldName) throws Exception {
-        Field f = target.getClass().getDeclaredField(fieldName);
-        f.setAccessible(true);
-        return f.get(target);
-    }
+    @FunctionalInterface
+    private interface FxAction { void run() throws Exception; }
 }

@@ -524,11 +524,7 @@ public class SpeleoDBService {
         if (!isAuthenticated()) {
             throw new IllegalStateException(MESSAGES.USER_NOT_AUTHENTICATED_SHORT);
         }
-        String sanitized = message == null ? "" : message.strip();
-        if (sanitized.isEmpty()) {
-            throw new IllegalArgumentException(UPLOAD.MESSAGE_REQUIRED);
-        }
-        return sanitized;
+        return CommitMessage.forUpload(message);
     }
 
     // -------------------------- Project Download ------------------------- //

@@ -103,9 +103,28 @@ class SpeleoDBUploadMessageSanitizationTest {
         }
     }
 
+    @Test
+    @DisplayName("The server counts Unicode code points after trimming and folding lines")
+    void acceptsNormalizedBoundary() {
+        String start = "🦇".repeat(1021);
+        String message = "\u0085" + start + "  \n\r\n\t z\u00a0";
+        assertThat(CommitMessage.length(message)).isEqualTo(1024);
+        assertThat(CommitMessage.forUpload(message)).isEqualTo(start + ". z");
+        assertThat(CommitMessage.forUpload(" a \t b ")).isEqualTo("a \t b");
+    }
+
     @Nested
     @DisplayName("uploadProject rejects invalid messages")
     class UploadProjectValidationTests {
+
+        @Test
+        @DisplayName("A line break that takes the normalized message to 1025 is rejected before uploading")
+        void rejectsNormalizedOverflow() {
+            String message = "a".repeat(1022) + "\nb";
+            assertThatThrownBy(() -> service.uploadProject(message, TEST_PROJECT))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("1024");
+        }
 
         @ParameterizedTest
         @NullAndEmptySource

@@ -18,19 +18,28 @@ The plugin supports two interface modes (via `PluginInterface`):
 
 ## Project Opening and Creation
 
-After a project loads successfully, the controller expands its project pane and
-collapses the project listing. This applies to downloaded projects and newly
-created projects loaded from the empty TML template. Refreshing the list does
-not change the selected pane.
+The fixed tab bar contains Account, Projects, Survey, and About. Startup and
+disconnect select Account. Connecting enables and selects Projects. Opening a
+survey enables and selects Survey, including for a read-only project. Refreshing
+the listing preserves the selected tab. The About tab displays the hosted HTML
+page with its own stylesheet and offers a retry if loading fails.
+
+Project search filters cached names as you type. It accepts substrings across
+separators, words in any order, and a single typo in a word of four or more
+characters. Press Down from the search box to select the first match, then use
+the arrow keys and Enter to open a project. Escape clears the search box.
+
+Activity stays visible below the tabs. Drag the divider to resize it. Copy log
+copies the full history, or the selected text when a selection is active.
 
 - **Writable project:** the change description, Save Project, Import local file,
-  and Reload Project controls are enabled. The footer shows the editing lock
-  icon and the existing unlock guidance.
+  and Reload Project controls are enabled. The status panel shows the editing
+  lock icon and the existing unlock guidance.
 - **Read-only project:** the same pane stays visible, with all four controls
-  disabled. The footer shows a red forbidden symbol and “Read-only project. You
-  are not allowed to modify this project.” The status remains readable and the
-  project listing remains accessible. This applies both to read-only permissions
-  and to an unsuccessful lock acquisition.
+  disabled. The status panel shows an amber forbidden symbol and “Read-only
+  project. You are not allowed to modify this project.” The status remains
+  readable and the project listing remains accessible. This applies both to
+  read-only permissions and to an unsuccessful lock acquisition.
 - **New project:** the description is optional. Creation acquires the lock and
   loads the empty template before selecting the editable project pane and
   showing the creation success message. The change description starts empty.
@@ -52,33 +61,29 @@ selecting the new project's editable pane still proceed normally.
 
 ## Modal Dialog System (`SpeleoDBModals`)
 
-All user-facing dialogs are centralized in `SpeleoDBModals` to ensure consistent
-Material Design styling.
+Alerts, project forms, announcements, and update dialogs share the plugin
+stylesheet through `SpeleoDBModals.applyDialogTheme()`.
 
 ### Dialog Types
 
 | Method                     | Purpose                           | Button Colors                |
 | -------------------------- | --------------------------------- | ---------------------------- |
-| `showConfirmation()`       | Yes/No decisions                  | Blue / Grey                  |
+| `showConfirmation()`       | Yes/No decisions                  | Lavender / Neutral           |
 | `showError()`              | Error display                     | Red                          |
 | `showWarning()`            | Warning display                   | Orange                       |
-| `showInfo()`               | Information display               | Blue                         |
-| `showLockFailure()`        | Wide info for lock conflicts      | Blue                         |
-| `showInputDialog()`        | Text input (e.g., commit message) | Green / Red                  |
-| `showSuccessCelebration()` | Upload success with GIF animation | Green / Red                  |
+| `showInfo()`               | Information display               | Lavender                     |
+| `showLockFailure()`        | Wide info for lock conflicts      | Lavender                     |
+| `showInputDialog()`        | Text input (e.g., commit message) | Lavender / Neutral           |
+| `showSuccessCelebration()` | Upload success with GIF animation | Green / Neutral              |
 | `showCustomDialog()`       | Fully custom content and buttons  | Configurable                 |
 | `showSaveModal()`          | Ctrl+S save shortcut              | Delegates to showInputDialog |
 
 ### Internal Helpers
 
-- `createBaseAlert(type, title)`: creates Alert with owner, modality, header
-  cleared
-- `applySimpleDialogStyle(pane)`: white background, shadow, transparent header
-  panel
-- `applyMaterialButton(button, color, colorDark, width, fontSize, padV, padH, radius)`:
-  unified button styling, also used by the convenience wrappers
-- `applyCenteredButtonBar(pane)`: centers button bar with separator
-- CSS pre-warming via `preWarmModalSystem()` at startup
+- `createBaseAlert(type, title)` sets the owner, modality, and heading.
+- `applySimpleDialogStyle(pane)` applies the shared dialog theme to alerts.
+- `applyMaterialButton(button, color, colorDark, width)` supplies colors and
+  width for custom actions. The stylesheet handles focus and hover.
 
 ## Tooltip System (`SpeleoDBTooltips`)
 
@@ -93,26 +98,17 @@ Popup-based notifications displayed at the top center of the main window.
 | INFO    | i       | 4s       | In + Out |
 | WARNING | warning | 4s       | In + Out |
 
-Initialize once during startup with `SpeleoDBTooltips.initialize(stage)` or the
-`initialize(scene)` overload once the scene has a window. The controller uses
-the scene overload, including a scene-property listener when the panel is not
-yet attached.
+The controller passes the panel’s scene to `SpeleoDBTooltips.initialize(scene)`
+when JavaFX attaches it. Each notification uses the scene’s current window,
+including when Ariane assigns the window after loading the panel.
 
 ## CSS Architecture
 
 ### Stylesheets
 
-- `src/main/resources/css/fxmlmain.css`: main stylesheet, Lato font integration
-- `src/main/resources/css/slider.css`: slider-specific styling
-
-### Style Constants
-
-Shared inline style constants live in `SpeleoDBConstants.STYLES`; existing code
-also contains some inline literals. Shared constants include:
-
-- `MATERIAL_COLORS`: Material Design color palette (PRIMARY, SUCCESS, ERROR,
-  WARNING, INFO)
-- `MATERIAL_INFO_DIALOG_STYLE`, `MATERIAL_BUTTON_STYLE`, etc.
+- `src/main/resources/css/fxmlmain.css` defines the shared palette, Lato
+  typography, field and button states, project rows, dialogs, and notifications.
+- `src/main/resources/css/slider.css` contains the slider-specific styling.
 
 ### Fonts
 

@@ -48,6 +48,24 @@ public final class SpeleoDBConstants {
         BY_DATE
     }
 
+    public enum LoadingState {
+        IDLE(""),
+        CONNECTING("Connecting"),
+        DISCONNECTING("Disconnecting"),
+        REFRESHING("Refreshing projects"),
+        CREATING("Creating project"),
+        LOADING("Loading project"),
+        RELOADING("Reloading project"),
+        IMPORTING("Importing survey"),
+        UPLOADING("Uploading survey");
+
+        final String label;
+
+        LoadingState(String label) {
+            this.label = label;
+        }
+    }
+
     public static enum ProjectType {
         ARIANE,
     }
@@ -191,6 +209,9 @@ public final class SpeleoDBConstants {
         public static final String SAVE_BUTTON_SELECTOR = "#saveButton";
         public static final String OS_NAME_PROPERTY = "os.name";
         public static final String MAC_OS = "mac";
+        public static final int MAX_MESSAGE_LENGTH = 1024;
+        public static final String MESSAGE_TOO_LONG = "Commit messages can contain up to " + MAX_MESSAGE_LENGTH + " characters.";
+        public static final String MESSAGE_COUNT = "%d / " + MAX_MESSAGE_LENGTH;
         public static final String MESSAGE_REQUIRED = "Upload message cannot be empty";
         public static final String SOURCE_MISSING = "Survey file not found. Save your project locally and try again.";
         public static final String SOURCE_CHANGED = "Survey changed while preparing the upload.";
@@ -243,17 +264,30 @@ public final class SpeleoDBConstants {
         public static final int OAUTH_TOKEN_LENGTH = 40;
     }
 
-    static final Pattern PROJECT_NAME_SEPARATORS =
-            Pattern.compile("[\\p{P}\\p{Z}\\s]+");
+    static final class SEARCH {
+        static final Pattern APOSTROPHES = Pattern.compile("['`‘’ʻʼʹ]");
+        static final Pattern SEPARATORS = Pattern.compile("[\\p{P}\\p{Z}\\p{Sm}\\s\\u00AD\\u200B\\u2060\\uFEFF]+");
+        static final Pattern ACCENTS = Pattern.compile("\\p{M}+");
+        static final int MIN_TYPO_LENGTH = 4;
+    }
 
     // ==================== UI MESSAGES ====================
     public static final class MESSAGES {
+        public static final String PROJECT_CHEVRON = "›";
+        public static final String PROJECT_COUNT = "%d projects";
+        public static final String SINGLE_PROJECT = "1 project";
+        public static final String PROJECT_ACCESS_STATUS = "%s  ·  %s";
+        public static final String UNLOCKED = "Unlocked";
+        public static final String LOCK_CREATED = "Locked ";
+        public static final String LOCK_UPDATED = "Updated ";
+        public static final String LOCKED_BY = "Locked by ";
         public static final String NO_PROJECTS = "No projects";
         public static final String NO_MATCHING_PROJECTS = "No matching projects";
         public static final String UNSAVED_PROJECT_CHANGES = "Save your current survey before creating or opening another project.";
-        public static final String PROJECT_PANE_TITLE = "Project: `%s`.";
+        public static final String PROJECT_PANE_TITLE = "Project · %s";
         public static final String PROJECT_EDITING_STATUS = "You are currently editing this project.\nClose Ariane to unlock the project.";
         public static final String PROJECT_READ_ONLY_STATUS = "Read-only project.\nYou are not allowed to modify this project.";
+        public static final String EDITING_LOCK_DESCRIPTION = "Editing lock held";
         public static final String PROJECT_READ_ONLY_ICON_DESCRIPTION = "Modification forbidden";
         public static final String RELOAD_CONTEXT_CHANGED = "Reload cancelled because the active project, survey, or connection changed.";
         // Error Messages
@@ -335,12 +369,18 @@ public final class SpeleoDBConstants {
     // ==================== UI DIALOG CONSTANTS ====================
     public static final class DIALOGS {
         // Button Text
+        public static final String BUTTON_COPIED = "Copied!";
+        public static final String BUTTON_COPY_FAILED = "Copy failed";
+        public static final String BUTTON_COPY_LOG = "Copy log";
+        public static final String BUTTON_COPY_SELECTION = "Copy selection";
         public static final String BUTTON_YES = "Yes";
         public static final String BUTTON_NO = "No";
         public static final String BUTTON_SAVE_PROJECT = "Save Project";
+        public static final String BUTTON_CREATE_PROJECT = "Create project";
         public static final String BUTTON_SAVE_CHANGES = "Save Changes";
         public static final String BUTTON_CANCEL = "Cancel";
-        public static final String BUTTON_CONNECT = "CONNECT";
+        public static final String BUTTON_CONNECT = "Connect";
+        public static final String BUTTON_DISCONNECT = "Disconnect";
         public static final String BUTTON_CLOSE = "Close";
         public static final String BUTTON_GOT_IT = "Got it!";
 
@@ -377,7 +417,10 @@ public final class SpeleoDBConstants {
         public static final String PROMPT_COUNTRY = "Select a country ...";
         public static final String PROMPT_LATITUDE = "[Optional]";
         public static final String PROMPT_LONGITUDE = "[Optional]";
-        public static final String PROMPT_UPLOAD_MESSAGE = "What did you modify and with whom ?";
+        public static final String SAVE_ON_SPELEODB = "Save Project on SpeleoDB";
+        public static final String SAVE_PROJECT_HEADER = "Save Current Project: `%s`";
+        public static final String PROMPT_SAVE_CHANGES = "What did you change?";
+        public static final String PROMPT_UPLOAD_MESSAGE = "What changed, and who worked on it?";
         public static final String PROMPT_LOAD_FROM_DISK_MESSAGE = "Describe your changes - who was involved ?";
     }
 
@@ -388,26 +431,30 @@ public final class SpeleoDBConstants {
         public static final String PROJECT_STATUS_COLOR = "#ff0000";
         public static final String MAIN_CSS_PATH = "/css/fxmlmain.css";
 
-        // Material Design Colors
+        public static final String BUTTON_PALETTE = "-sdb-action: %s; -sdb-action-hover: %s; -sdb-action-outline: %s;";
+
+        // Dialog action and feedback colors
         public static final class MATERIAL_COLORS {
-            public static final String PRIMARY = "#2196F3";       // Blue 500
-            public static final String PRIMARY_DARK = "#1976D2";  // Blue 700
-            public static final String SUCCESS = "#4CAF50";       // Green 500
-            public static final String SUCCESS_DARK = "#388E3C";  // Green 700
-            public static final String ERROR = "#F44336";         // Red 500
-            public static final String ERROR_DARK = "#D32F2F";    // Red 700
-            public static final String WARNING = "#FF9800";       // Orange 500
-            public static final String WARNING_DARK = "#F57C00";  // Orange 700
-            public static final String INFO = "#2196F3";          // Blue 500
-            public static final String INFO_DARK = "#1976D2";     // Blue 700
+            public static final String PRIMARY = "#ddd6fe";
+            public static final String PRIMARY_DARK = "#f5f3ff";
+            public static final String SECONDARY = "#303d52";
+            public static final String SECONDARY_DARK = "#42506a";
+            public static final String SUCCESS = "#28634e";
+            public static final String SUCCESS_DARK = "#174c3a";
+            public static final String ERROR = "#943b38";
+            public static final String ERROR_DARK = "#702d2b";
+            public static final String WARNING = "#805315";
+            public static final String WARNING_DARK = "#62400f";
+            public static final String INFO = PRIMARY;
+            public static final String INFO_DARK = PRIMARY_DARK;
         }
 
         // Colors
         public static final String COLOR_SUCCESS_BG = "#9CCC65";  // Green 400
         public static final String COLOR_ERROR_BG = "#EF5350";  // Red 400
-        public static final String COLOR_MATERIAL_PRIMARY = "#1976D2";
+        public static final String COLOR_MATERIAL_PRIMARY = MATERIAL_COLORS.PRIMARY;
         public static final String COLOR_MATERIAL_SURFACE = "#FFFFFF";
-        public static final String COLOR_MATERIAL_ON_SURFACE = "#212121";
+        public static final String COLOR_MATERIAL_ON_SURFACE = "#173f4b";
         public static final String COLOR_MATERIAL_SHADOW = "rgba(0,0,0,0.2)";
 
         // Debug Animation Style (highly visible for testing)
@@ -486,13 +533,13 @@ public final class SpeleoDBConstants {
                 "-fx-effect: dropshadow(three-pass-box, rgba(25,118,210,0.4), 6, 0, 0, 3);";
 
         // Required Field Style
-        public static final String REQUIRED_FIELD_STYLE = "-fx-text-fill: #dc2626;";
+        public static final String REQUIRED_FIELD_STYLE = "-fx-text-fill: #ff9d91;";
     }
 
     // ==================== UI DIMENSIONS ====================
     public static final class DIMENSIONS {
-        public static final int PROJECT_STATUS_ICON_SIZE = 60;
-        public static final int PROJECT_STATUS_ICON_MARGIN = 20;
+        public static final int PROJECT_STATUS_ICON_SIZE = 28;
+        public static final int PROJECT_STATUS_ICON_MARGIN = 2;
         public static final int PROJECT_STATUS_TEXT_PADDING = 32;
 
         // Dialog Dimensions
@@ -501,7 +548,7 @@ public final class SpeleoDBConstants {
         public static final int NEW_PROJECT_DIALOG_PREF_WIDTH = 400;
         public static final int INFO_DIALOG_MIN_WIDTH = 520;
         public static final int INFO_DIALOG_PREF_WIDTH = 520;
-        public static final int INFO_DIALOG_MIN_HEIGHT = 380;
+        public static final int INFO_DIALOG_MIN_HEIGHT = 140;
 
         // Field Dimensions
         public static final int FIELD_PREF_WIDTH = 350;
@@ -550,6 +597,7 @@ public final class SpeleoDBConstants {
         public static final int SURVEY_LOAD_TIMEOUT_SECONDS = 10;
         public static final int FADE_IN_DURATION_MILLIS = 400;
         public static final int SUCCESS_CELEBRATION_AUTO_CLOSE_SECONDS = 5;
+        public static final int COPY_FEEDBACK_SECONDS = 2;
         public static final int INFO_POPUP_DELAY_SECONDS = 3;
         public static final int REDRAW_DELAY_MILLIS = 1000;
         public static final int REDRAW_DELAY_MILLIS_2 = 1500;
@@ -590,6 +638,10 @@ public final class SpeleoDBConstants {
         public static final String LONGITUDE = "longitude";
         public static final String MESSAGE = "message";
         public static final String NAME = "name";
+        public static final String ACTIVE_MUTEX = "active_mutex";
+        public static final String USER = "user";
+        public static final String CREATION_DATE = "creation_date";
+        public static final String MODIFIED_DATE = "modified_date";
         public static final String NON_FIELD_ERRORS = "non_field_errors";
         public static final String PASSWORD = "password";
         public static final String PERMISSION = "permission";
@@ -614,9 +666,11 @@ public final class SpeleoDBConstants {
     // ==================== UI ICONS & SYMBOLS ====================
     public static final class ICONS {
         // A 60px circle with a diagonal slash, rendered as a vector for consistent platform support.
-        public static final String FORBIDDEN_PATH = "M30 0 A30 30 0 1 0 30 60 A30 30 0 1 0 30 0 Z "
-            + "M30 6 A24 24 0 1 1 30 54 A24 24 0 1 1 30 6 Z "
-            + "M11 7 L53 49 L49 53 L7 11 Z";
+        public static final String EDITING_LOCK_PATH = "M5 12 H7 V8 A7 7 0 0 1 21 8 V12 H23 V27 H5 Z "
+                + "M10 12 H18 V8 A4 4 0 0 0 10 8 Z M13 18 V23 H15 V18 Z";
+        public static final String FORBIDDEN_PATH = "M14 0 A14 14 0 1 0 14 28 A14 14 0 1 0 14 0 Z "
+            + "M14 3 A11 11 0 1 1 14 25 A11 11 0 1 1 14 3 Z "
+            + "M5 3 L25 23 L23 25 L3 5 Z";
         public static final String SUCCESS_CHECKMARK = "✅ ";
         public static final String ERROR_X = "❌ ";
     }

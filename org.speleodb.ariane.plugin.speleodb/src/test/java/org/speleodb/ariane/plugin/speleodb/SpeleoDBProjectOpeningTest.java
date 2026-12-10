@@ -1,6 +1,7 @@
 package org.speleodb.ariane.plugin.speleodb;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.data.Offset.offset;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -36,7 +37,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -55,10 +55,11 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.TextField;
-import javafx.scene.control.TitledPane;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.Tab;
 import javafx.scene.control.Tooltip;
-import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.DataFormat;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.SVGPath;
 import javafx.scene.text.Text;
@@ -66,13 +67,12 @@ import javafx.scene.text.TextFlow;
 import javafx.util.Duration;
 
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.DIALOGS;
+import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.LoadingState;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.MESSAGES;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.PATHS;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.TIMINGS;
 
 @DisplayName("Project opening and empty survey UI regressions")
-@DisabledIfEnvironmentVariable(named = "CI", matches = "true",
-        disabledReason = "FXML controls require a desktop JavaFX toolkit")
 class SpeleoDBProjectOpeningTest {
     @TempDir Path root;
     private SpeleoDBController controller;
@@ -139,8 +139,9 @@ class SpeleoDBProjectOpeningTest {
             center.setTooltip(new Tooltip(SpeleoDBConstants.ARIANE_JAVAFX.CENTER_VIEW_TOOLTIP));
             center.setOnAction(event -> centerRequests.incrementAndGet());
             new Scene(new VBox(controller.getSpeleoDBAnchorPane(), center));
-            pane("projectActionsPane").setVisible(false);
-            pane("projectsListingPane").setExpanded(true);
+            invoke("showAccount", new Class<?>[0]);
+            pane("projectsTab").setDisable(false);
+            pane("projectsTab").getTabPane().getSelectionModel().select(pane("projectsTab"));
             commands = new SimpleStringProperty();
             commands.addListener((property, before, after) -> {
                 if (DataServerCommands.LOAD.name().equals(after)) {
@@ -152,6 +153,215 @@ class SpeleoDBProjectOpeningTest {
                 }
             });
             when(plugin.getCommandProperty()).thenReturn(commands);
+        });
+    }
+
+    @Test
+    @DisplayName("The centered overlay identifies refresh, load and upload and disappears when work finishes")
+    void workspaceOperationFeedback() throws Exception {
+        JsonObject project = project("ADMIN");
+        when(service.acquireOrRefreshProjectMutex(project)).thenReturn(true);
+        when(service.getSDBInstance()).thenReturn("https://test.example.com");
+        when(plugin.requestSurveySave(any())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
+        onFx(() -> controller.onRefreshProjects(null));
+        onFx(() -> assertOperation(LoadingState.REFRESHING));
+        runWorker();
+        onFx(() -> assertOperation(LoadingState.IDLE));
+
+        onFx(() -> invoke("selectProject", new Class<?>[] {JsonObject.class}, project));
+        onFx(() -> assertOperation(LoadingState.LOADING));
+        runWorker();
+        runWorker();
+        finishLoad();
+        onFx(() -> {
+            assertOperation(LoadingState.IDLE);
+            ((TextArea) get("uploadMessageArea")).setText("Updated survey");
+            controller.onUploadSpeleoDB(null);
+        });
+        onFx(() -> assertOperation(LoadingState.UPLOADING));
+        runWorker();
+        onFx(() -> { });
+        onFx(() -> assertOperation(LoadingState.IDLE));
+    }
+
+    @Test
+    @DisplayName("A background list response from the previous session cannot populate the current finder")
+    void oldSessionResponseIsDiscarded() throws Exception {
+        var previousProjects = Json.createArrayBuilder().add(project("ADMIN")).build();
+        when(service.listProjects()).thenReturn(previousProjects);
+        onFx(() -> {
+            controller.setupProjectSearch();
+            invoke("listProjects", new Class<?>[0]);
+        });
+        // The previous session's HTTP response arrives after logout and reauthentication.
+        when(service.sessionGeneration()).thenReturn(2L);
+        runWorker();
+        onFx(() -> {
+            assertThat(get("cachedProjectList")).isNull();
+            assertThat(((javafx.scene.control.ListView<?>) get("projectListView")).getItems()).isEmpty();
+        });
+    }
+
+    @Test
+    @DisplayName("A slower refresh cannot overwrite projects returned by a later refresh")
+    void outOfOrderRefreshIsDiscarded() throws Exception {
+        var newest = Json.createArrayBuilder().add(project("READ_ONLY")).build();
+        var outdated = Json.createArrayBuilder().add(project("ADMIN")).build();
+        when(service.listProjects()).thenReturn(newest, outdated);
+        onFx(() -> {
+            controller.setupProjectSearch();
+            controller.onRefreshProjects(null);
+            controller.onRefreshProjects(null);
+        });
+        Runnable slow = workers.remove();
+        runWorker();
+        slow.run();
+        onFx(() -> {
+            assertThat(get("cachedProjectList")).isEqualTo(newest);
+            var list = (javafx.scene.control.ListView<?>) get("projectListView");
+            assertThat(list.getItems()).singleElement().isInstanceOfSatisfying(Button.class,
+                    button -> assertThat(button.getAccessibleText()).isEqualTo("READ_ONLY cave"));
+            assertOperation(LoadingState.IDLE);
+        });
+    }
+
+    @Test
+    @DisplayName("The commit dialog preserves multiline pastes and applies the limit to the complete message")
+    void commitMessagePasteRetainsWordBoundaries() throws Exception {
+        onFx(() -> {
+            modals.close();
+            modals = null;
+            AtomicReference<String> saved = new AtomicReference<>();
+            FutureTask<Void> edit = new FutureTask<>(() -> {
+                var dialog = (javafx.scene.control.DialogPane) javafx.stage.Window.getWindows().stream()
+                        .map(window -> window.getScene().getRoot())
+                        .filter(javafx.scene.control.DialogPane.class::isInstance)
+                        .findFirst().orElseThrow();
+                var window = dialog.getScene().getWindow();
+                try {
+                    var input = (TextArea) dialog.lookup(".text-area");
+                    input.setText("firstend");
+                    input.replaceText(5, 5, "\nsecond\n");
+                    assertThat(CommitMessage.length(input.getText())).isEqualTo("first. second. end".length());
+                    input.appendText("a".repeat(SpeleoDBConstants.UPLOAD.MAX_MESSAGE_LENGTH));
+                    assertThat(input.getText()).isEqualTo("first\nsecond\nend");
+                    var save = dialog.getButtonTypes().stream()
+                            .filter(type -> type.getButtonData().isDefaultButton()).findFirst().orElseThrow();
+                    ((Button) dialog.lookupButton(save)).fire();
+                } finally {
+                    window.hide();
+                }
+                return null;
+            });
+            Platform.runLater(edit);
+            SpeleoDBModals.showCommitMessageDialog("Survey", "Changes", saved::set, null);
+            edit.get(5, TimeUnit.SECONDS);
+            assertThat(saved.get()).isEqualTo("first. second. end");
+        });
+    }
+
+    private void assertOperation(LoadingState expected) {
+        var spinner = controller.serverProgressIndicator;
+        var root = controller.getSpeleoDBAnchorPane();
+        root.resize(320, 600);
+        root.applyCss();
+        root.layout();
+        var overlay = spinner.getParent();
+        assertThat(overlay.isVisible()).isEqualTo(expected != LoadingState.IDLE);
+        assertThat(overlay.isManaged()).isEqualTo(overlay.isVisible());
+        if (expected != LoadingState.IDLE) {
+            var label = (javafx.scene.control.Label) overlay.lookup(".operation-label");
+            assertThat(label.getText()).isEqualTo(expected.label);
+            assertThat(spinner.isIndeterminate()).isTrue();
+            var workspace = overlay.getParent();
+            var bounds = workspace.sceneToLocal(overlay.localToScene(overlay.getLayoutBounds()));
+            assertThat(bounds.getCenterX()).isCloseTo(workspace.getLayoutBounds().getCenterX(), offset(1.0));
+            assertThat(bounds.getCenterY()).isCloseTo(workspace.getLayoutBounds().getCenterY(), offset(1.0));
+            assertThat(spinner.getWidth()).isEqualTo(80);
+            assertThat(spinner.getHeight()).isEqualTo(80);
+            assertThat(workspace.getChildrenUnmodifiable().getLast()).isSameAs(overlay);
+            assertThat(overlay.isMouseTransparent()).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("Copy feedback reflects the clipboard result and restores the current selection action")
+    void copyActivityFeedback() throws Exception {
+        CountDownLatch restored = new CountDownLatch(1);
+        onFx(() -> {
+            invoke("setupActivityCopy", new Class<?>[0]);
+            var button = (Button) get("copyActivityButton");
+            var activity = (TextArea) get("pluginUILogArea");
+            assertThat(button.isDisabled()).isTrue();
+            activity.setText("Survey saved");
+            Clipboard clipboard = mock(Clipboard.class);
+            try (var systemClipboard = mockStatic(Clipboard.class)) {
+                systemClipboard.when(Clipboard::getSystemClipboard).thenReturn(clipboard);
+                when(clipboard.setContent(java.util.Map.of(DataFormat.PLAIN_TEXT, "Survey saved"))).thenReturn(true);
+                button.fire();
+                assertThat(button.getText()).isEqualTo(DIALOGS.BUTTON_COPIED);
+
+                activity.selectRange(0, 6);
+                button.fire();
+                verify(clipboard).setContent(java.util.Map.of(DataFormat.PLAIN_TEXT, "Survey"));
+                assertThat(button.getText()).isEqualTo(DIALOGS.BUTTON_COPY_FAILED);
+                button.textProperty().addListener((_, _, label) -> {
+                    if (DIALOGS.BUTTON_COPY_SELECTION.equals(label)) {
+                        restored.countDown();
+                    }
+                });
+            }
+        });
+        assertThat(restored.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    @DisplayName("Incoming activity preserves text selected for copying")
+    void activitySelectionSurvivesNewMessages() throws Exception {
+        onFx(() -> {
+            TextArea activity = (TextArea) get("pluginUILogArea");
+            controller.appendToUILog("Connected to SpeleoDB.\n");
+            activity.selectRange(9, 0);
+            controller.appendToUILog("Project list refreshed.\n");
+            assertThat(activity.getSelectedText()).isEqualTo("Connected");
+            assertThat(activity.getAnchor()).isEqualTo(9);
+            assertThat(activity.getCaretPosition()).isZero();
+        });
+    }
+
+    @Test
+    @DisplayName("Signed-out navigation starts on Account and keeps project destinations in place")
+    void signedOutNavigation() throws Exception {
+        onFx(() -> {
+            invoke("showAccount", new Class<?>[0]);
+            var navigation = (javafx.scene.control.TabPane) get("navigation");
+            assertThat(navigation.getTabs()).extracting(Tab::getText)
+                    .containsExactly("Account", "Projects", "Survey", "About");
+            assertThat(navigation.getSelectionModel().getSelectedIndex()).isZero();
+            assertThat(pane("projectsTab").isDisabled()).isTrue();
+            assertThat(pane("surveyTab").isDisabled()).isTrue();
+        });
+    }
+
+    @Test
+    @DisplayName("All four tab headers stay in the sidebar when it shrinks and expands")
+    void tabRowFitsAfterResize() throws Exception {
+        onFx(() -> {
+            controller.getSpeleoDBAnchorPane().applyCss();
+            var navigation = pane("projectsTab").getTabPane();
+            for (int width : List.of(180, 300, 201, 580, 220)) {
+                navigation.resize(width, 400);
+                navigation.layout();
+                assertThat(navigation.lookup(".control-buttons-tab").isVisible()).isFalse();
+                var headers = navigation.lookupAll(".tab");
+                assertThat(headers).hasSize(4);
+                for (var header : headers) {
+                    var bounds = navigation.sceneToLocal(header.localToScene(header.getBoundsInLocal()));
+                    assertThat(bounds.getWidth()).isPositive();
+                    assertThat(bounds.getMinX()).isGreaterThanOrEqualTo(0);
+                    assertThat(bounds.getMaxX()).isLessThanOrEqualTo(width);
+                }
+            }
         });
     }
 
@@ -180,8 +390,8 @@ class SpeleoDBProjectOpeningTest {
             assertThat(status.getChildren().getFirst()).isInstanceOf(SVGPath.class);
             assertThat(statusText()).isEqualTo(MESSAGES.PROJECT_READ_ONLY_STATUS);
             // Loading/list refresh must not re-enable project actions.
-            invoke("setUILoadingState", new Class<?>[] {boolean.class}, true);
-            invoke("setUILoadingState", new Class<?>[] {boolean.class}, false);
+            invoke("setUILoadingState", new Class<?>[] {LoadingState.class}, LoadingState.REFRESHING);
+            invoke("setUILoadingState", new Class<?>[] {LoadingState.class}, LoadingState.IDLE);
         });
         onFx(() -> assertProjectPane(project, true));
         if (permission.equals("READ_ONLY")) {
@@ -203,8 +413,8 @@ class SpeleoDBProjectOpeningTest {
         when(service.createProject(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(created);
         when(service.acquireOrRefreshProjectMutex(created)).thenReturn(true);
         onFx(() -> {
-            pane("projectsListingPane").setExpanded(true);
-            ((TextField) get("uploadMessageTextField")).setText("previous message");
+            pane("projectsTab").getTabPane().getSelectionModel().select(pane("projectsTab"));
+            ((TextArea) get("uploadMessageArea")).setText("previous message");
             try (var dialogs = mockConstruction(NewProjectDialog.class, (dialog, context) ->
                     when(dialog.showAndWait()).thenReturn(Optional.of(
                         new NewProjectDialog.ProjectData("New cave", "Description", "US", "", ""))))) {
@@ -216,13 +426,14 @@ class SpeleoDBProjectOpeningTest {
         onFx(() -> { });
         runWorker(); // Release the previous lock, if held.
         runWorker(); // Acquire the new lock and download the empty project.
-        onFx(() -> assertThat(pane("projectActionsPane").isDisabled()).isTrue());
+        onFx(() -> assertThat(pane("surveyTab").isDisabled()).isTrue());
         finishLoad();
         onFx(() -> {
             assertProjectPane(created, false);
             assertThat(controller.hasActiveProjectLock()).isTrue();
-            assertThat(((TextField) get("uploadMessageTextField")).getText()).isEmpty();
-            assertThat(((VBox) get("lockStatusBox")).getChildren().getFirst()).isInstanceOf(ImageView.class);
+            assertThat(((TextArea) get("uploadMessageArea")).getText()).isEmpty();
+            assertThat(((VBox) get("lockStatusBox")).getChildren().getFirst().getAccessibleText())
+                    .isEqualTo(MESSAGES.EDITING_LOCK_DESCRIPTION);
             assertThat(statusText()).isEqualTo(MESSAGES.PROJECT_EDITING_STATUS);
         });
         awaitAnimations(TIMINGS.REDRAW_DELAY_MILLIS + TIMINGS.REDRAW_DELAY_MILLIS_2
@@ -374,7 +585,7 @@ class SpeleoDBProjectOpeningTest {
         }
         onFx(() -> { });
         onFx(() -> {
-            assertThat(pane("projectsListingPane").isDisabled()).isFalse();
+            assertThat(pane("projectsTab").isDisabled()).isFalse();
             if (failure.equals("dirtyDuringDownload")) {
                 modals.verify(() -> SpeleoDBModals.showWarning(
                         DIALOGS.TITLE_UNSAVED_CHANGES, MESSAGES.UNSAVED_PROJECT_CHANGES));
@@ -545,13 +756,12 @@ class SpeleoDBProjectOpeningTest {
     }
 
     private void assertProjectPane(JsonObject project, boolean disabled) throws Exception {
-        TitledPane actions = pane("projectActionsPane");
-        assertThat(actions.isVisible()).isTrue();
-        assertThat(actions.isExpanded()).isTrue();
+        Tab actions = pane("surveyTab");
+        assertThat(actions.isSelected()).isTrue();
         assertThat(actions.isDisabled()).isFalse();
-        assertThat(actions.getText()).contains(project.getString("name"));
-        assertThat(pane("projectsListingPane").isExpanded()).isFalse();
-        for (String field : List.of("uploadButton", "importFromDiskButton", "reloadProjectButton", "uploadMessageTextField")) {
+        assertThat(((javafx.scene.control.Label) get("surveyName")).getText()).contains(project.getString("name"));
+        assertThat(pane("projectsTab").isSelected()).isFalse();
+        for (String field : List.of("uploadButton", "importFromDiskButton", "reloadProjectButton", "uploadMessageArea")) {
             assertThat(((javafx.scene.Node) get(field)).isDisabled()).as(field).isEqualTo(disabled);
         }
         assertThat(((VBox) get("lockStatusBox")).isDisabled()).isFalse();
@@ -573,7 +783,7 @@ class SpeleoDBProjectOpeningTest {
                 .add("permission", permission).addNull("active_mutex").build();
     }
 
-    private TitledPane pane(String name) throws Exception { return (TitledPane) get(name); }
+    private Tab pane(String name) throws Exception { return (Tab) get(name); }
 
     private Object get(String name) throws Exception {
         Field field = SpeleoDBController.class.getDeclaredField(name);

@@ -34,6 +34,7 @@ import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.BUTTON_TYPES;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.DIALOGS;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.DIMENSIONS;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.JSON_FIELDS;
+import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.LoadingState;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.MESSAGES;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.PATHS;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.PREFERENCES;
@@ -52,12 +53,15 @@ import jakarta.json.JsonValue;
 
 import javafx.animation.FadeTransition;
 import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
-import javafx.beans.value.ObservableValue;
+import javafx.beans.binding.Bindings;
+import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
+import javafx.concurrent.Worker;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
@@ -72,21 +76,24 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
-import javafx.scene.control.TitledPane;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.AnchorPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
-import javafx.scene.text.Font;
-import javafx.scene.text.FontWeight;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
 import javafx.scene.text.TextFlow;
@@ -164,6 +171,8 @@ public class SpeleoDBController implements Initializable {
     private TextField projectSearchField;
     @FXML
     private Button clearProjectSearchButton;
+    @FXML
+    private Label projectCountLabel;
     private static final Object PROJECT_SEARCH_KEY = new Object();
     private final ObservableList<Button> projectButtons = FXCollections.observableArrayList();
     @FXML
@@ -187,15 +196,23 @@ public class SpeleoDBController implements Initializable {
     @FXML
     private TextField instanceTextField;
     @FXML
-    private TextField uploadMessageTextField;
+    private TextArea uploadMessageArea;
     @FXML
-    private TitledPane aboutSpeleoDBPane;
+    private Label commitMessageCount;
     @FXML
-    TitledPane projectActionsPane;
+    private Label surveyName;
     @FXML
-    private TitledPane projectsListingPane;
+    private Tab surveyTab;
+    @FXML
+    private Tab projectsTab;
     @FXML
     private WebView aboutWebView;
+    @FXML
+    private VBox aboutError;
+    @FXML
+    private Button copyActivityButton;
+    @FXML
+    private TabPane navigation;
     @FXML
     private Button resetButton;
     @FXML
@@ -215,6 +232,8 @@ public class SpeleoDBController implements Initializable {
     private volatile boolean uncaughtHandlerInstalled = false;
 
     // Internal Controller Data
+    // A read-only survey also has an available tab, even though currentProject tracks only edits.
+    private boolean surveyAvailable;
     private volatile JsonObject currentProject = null;
     private final AtomicBoolean replacementInProgress = new AtomicBoolean();
     private volatile JsonObject pendingOpenLock;
@@ -226,6 +245,8 @@ public class SpeleoDBController implements Initializable {
 
     // Store the original project data for sorting without API calls
     private JsonArray cachedProjectList = null;
+    private long latestListingRequest;
+    private long foregroundListingRequest;
 
     // Track running animations to stop them during cleanup
     private final List<Timeline> runningAnimations = new ArrayList<>();
@@ -393,8 +414,21 @@ public class SpeleoDBController implements Initializable {
      * Used by the centralized logging system in SpeleoDBPlugin.
      */
     public void appendToUILog(String message) {
-        if (pluginUILogArea != null) {
-            pluginUILogArea.appendText(message);
+        if (pluginUILogArea == null) {
+            return;
+        }
+        var viewport = (ScrollPane) pluginUILogArea.lookup(".scroll-pane");
+        int anchor = pluginUILogArea.getAnchor();
+        int caret = pluginUILogArea.getCaretPosition();
+        double top = pluginUILogArea.getScrollTop();
+        boolean follow = anchor == caret && (viewport == null || viewport.getVvalue() >= viewport.getVmax()
+                || viewport.getContent().getLayoutBounds().getHeight() <= viewport.getViewportBounds().getHeight());
+        pluginUILogArea.appendText(message);
+        if (follow) {
+            pluginUILogArea.setScrollTop(Double.MAX_VALUE);
+        } else {
+            pluginUILogArea.selectRange(anchor, caret);
+            pluginUILogArea.setScrollTop(top);
         }
     }
 
@@ -695,14 +729,19 @@ public class SpeleoDBController implements Initializable {
         return Boolean.parseBoolean(System.getenv("SPELEODB_DEBUG_MODE"));
     }
 
+    private void showAccount() {
+        surveyAvailable = false;
+        surveyName.setText("");
+        navigation.getSelectionModel().selectFirst();
+        projectsTab.setDisable(true);
+        surveyTab.setDisable(true);
+    }
+
     /**
      * Sets up default UI configurations.
      */
     private void setupUI() {
-        // Initialize all panes in their default state
-
-        projectActionsPane.setVisible(false);
-        projectsListingPane.setVisible(false);
+        showAccount();
         createNewProjectButton.setDisable(true); // Disabled until authenticated
         refreshProjectsButton.setDisable(true); // Disabled until authenticated
         serverProgressIndicator.setVisible(false);
@@ -710,45 +749,60 @@ public class SpeleoDBController implements Initializable {
         // ====================== CONNECTION PANE ====================== //
         connectionButton.setText(DIALOGS.BUTTON_CONNECT);
 
-        // Initial state: CONNECT and SIGNUP buttons visible 50/50
-        javafx.scene.layout.GridPane.setColumnSpan(connectionButton, 1); // Span only 1 column (45%)
-
+        signupButton.managedProperty().bind(signupButton.visibleProperty());
         signupButton.setVisible(true);
 
         // ====================== ABOUT PANE ====================== //
 
-        // Use localhost URL when in debug mode, production URL otherwise
-        aboutWebView.getEngine().load(URLS.WEBVIEW);
-
-        // Hide webview scrollbars whenever they appear using ListChangeListener
-        aboutWebView.getChildrenUnmodifiable().addListener((javafx.collections.ListChangeListener.Change<? extends javafx.scene.Node> change) -> {
-            java.util.Set<javafx.scene.Node> scrollBars = aboutWebView.lookupAll(".scroll-bar");
-            for (javafx.scene.Node scroll : scrollBars) {
-                scroll.setVisible(false);
-            }
-        });
-
-        // Ensure the About pane is expanded by default in the Accordion
-        // This must be done after all UI setup to override Accordion's default behavior
-        aboutSpeleoDBPane.setExpanded(true);
+        aboutError.visibleProperty().bind(aboutWebView.getEngine().getLoadWorker().stateProperty()
+                .isEqualTo(Worker.State.FAILED));
+        aboutWebView.visibleProperty().bind(aboutError.visibleProperty().not());
+        loadAboutPage();
 
         // ====================== PROJECT ACTIONS PANE ====================== //
 
         // Set prompt text for upload message field
-        uploadMessageTextField.setPromptText(DIALOGS.PROMPT_UPLOAD_MESSAGE);
+        uploadMessageArea.setPromptText(DIALOGS.PROMPT_UPLOAD_MESSAGE);
+        SpeleoDBModals.configureCommitMessageInput(uploadMessageArea, commitMessageCount);
 
         setupProjectStatusMessage(true);
 
         // ====================== LOG PANE ====================== //
 
-        // Configure TextArea without scrollbars using CSS
-        pluginUILogArea.setWrapText(true);
-        pluginUILogArea.getStyleClass().add("no-scrollbar-textarea");
+        setupActivityCopy();
+    }
 
-        pluginUILogArea.textProperty().addListener((ObservableValue<?> observable, Object oldValue, Object newValue) -> {
-            // This will scroll to the bottom - use Double.MIN_VALUE to scroll to the top
-            pluginUILogArea.setScrollTop(Double.MAX_VALUE);
+    private void setupActivityCopy() {
+        TextArea activity = pluginUILogArea;
+        var prompt = Bindings.when(activity.selectedTextProperty().isEmpty())
+                .then(DIALOGS.BUTTON_COPY_LOG).otherwise(DIALOGS.BUTTON_COPY_SELECTION);
+        var feedback = new SimpleStringProperty("");
+        var reset = new PauseTransition(Duration.seconds(TIMINGS.COPY_FEEDBACK_SECONDS));
+        reset.setOnFinished(event -> feedback.set(""));
+
+        copyActivityButton.disableProperty().bind(activity.textProperty().isEmpty());
+        copyActivityButton.textProperty().bind(Bindings.when(feedback.isEmpty()).then(prompt).otherwise(feedback));
+        copyActivityButton.setOnAction(event -> {
+            feedback.set(copyActivity(activity) ? DIALOGS.BUTTON_COPIED : DIALOGS.BUTTON_COPY_FAILED);
+            reset.playFromStart();
         });
+    }
+
+    @FXML
+    private void loadAboutPage() {
+        aboutWebView.getEngine().load(URLS.WEBVIEW);
+    }
+
+    private static boolean copyActivity(TextArea activity) {
+        var content = new ClipboardContent();
+        String selection = activity.getSelectedText();
+        content.putString(selection.isEmpty() ? activity.getText() : selection);
+        try {
+            return Clipboard.getSystemClipboard().setContent(content);
+        } catch (RuntimeException e) {
+            logger.debug("Could not copy activity to the clipboard: " + e);
+            return false;
+        }
     }
 
     /**
@@ -875,23 +929,10 @@ public class SpeleoDBController implements Initializable {
                 return;
             }
 
-            Node icon;
-            if (hasWriteAccess) {
-                javafx.scene.image.ImageView lockedIcon = new javafx.scene.image.ImageView(
-                    new javafx.scene.image.Image(
-                        Objects.requireNonNull(getClass().getResourceAsStream(PATHS.PROJECT_LOCKED_ICON))
-                    )
-                );
-                lockedIcon.setPreserveRatio(true);
-                lockedIcon.setFitHeight(DIMENSIONS.PROJECT_STATUS_ICON_SIZE);
-                icon = lockedIcon;
-            } else {
-                SVGPath forbiddenIcon = new SVGPath();
-                forbiddenIcon.setContent(SpeleoDBConstants.ICONS.FORBIDDEN_PATH);
-                forbiddenIcon.setFill(Color.web(STYLES.PROJECT_STATUS_COLOR));
-                forbiddenIcon.setAccessibleText(MESSAGES.PROJECT_READ_ONLY_ICON_DESCRIPTION);
-                icon = forbiddenIcon;
-            }
+            SVGPath icon = new SVGPath();
+            icon.setContent(hasWriteAccess ? SpeleoDBConstants.ICONS.EDITING_LOCK_PATH : SpeleoDBConstants.ICONS.FORBIDDEN_PATH);
+            icon.setAccessibleText(hasWriteAccess ? MESSAGES.EDITING_LOCK_DESCRIPTION : MESSAGES.PROJECT_READ_ONLY_ICON_DESCRIPTION);
+            icon.getStyleClass().add("access-icon");
             VBox.setMargin(icon, new javafx.geometry.Insets(0, 0, DIMENSIONS.PROJECT_STATUS_ICON_MARGIN, 0));
 
             TextFlow textFlow = new TextFlow();
@@ -902,8 +943,8 @@ public class SpeleoDBController implements Initializable {
                 hasWriteAccess ? MESSAGES.PROJECT_EDITING_STATUS : MESSAGES.PROJECT_READ_ONLY_STATUS
             );
 
-            text.setFill(Color.web(STYLES.PROJECT_STATUS_COLOR));
-            text.setStyle(STYLES.PROJECT_STATUS_TEXT);
+            lockStatusBox.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("read-only"), !hasWriteAccess);
+            text.getStyleClass().add("access-message");
 
             // Wrap text to container width minus padding
             text.wrappingWidthProperty().bind(lockStatusBox.widthProperty().subtract(DIMENSIONS.PROJECT_STATUS_TEXT_PADDING));
@@ -913,7 +954,7 @@ public class SpeleoDBController implements Initializable {
             // Add icon and text flow to lock status box
             lockStatusBox.getChildren().setAll(icon, textFlow);
         } catch (Exception e) {
-            logger.debug("Lock status UI setup skipped (resource may be missing): " + e.getMessage());
+            logger.debug("Could not display the project access status: " + e.getMessage());
         }
     }
 
@@ -1225,7 +1266,7 @@ public class SpeleoDBController implements Initializable {
         logger.info("Connecting to " + targetInstance);
 
         parentPlugin.executorService.execute(() -> {
-            setUILoadingState(true);
+            setUILoadingState(LoadingState.CONNECTING);
             try {
                 if (speleoDBService == null) {
                     speleoDBService = new SpeleoDBService(this);
@@ -1237,22 +1278,19 @@ public class SpeleoDBController implements Initializable {
                 savePreferences();
 
                 Platform.runLater(() -> {
-                    projectsListingPane.setVisible(true);
-                    projectsListingPane.setExpanded(true);
-                    aboutSpeleoDBPane.setExpanded(false);
+                    projectsTab.setDisable(false);
+                    navigation.getSelectionModel().select(projectsTab);
                     createNewProjectButton.setDisable(false);
                     refreshProjectsButton.setDisable(false);
 
                     // Update UI state for connected mode
-                    connectionButton.setText("DISCONNECT");
-                    javafx.scene.layout.GridPane.setColumnSpan(connectionButton, 3);
+                    connectionButton.setText(DIALOGS.BUTTON_DISCONNECT);
                     signupButton.setVisible(false);
 
                     // Disable connection form fields while connected
                     setConnectionFormEnabled(false);
+                    listProjects(true);
                 });
-
-                listProjects();
 
             } catch (Exception e) {
                 String errorMessage = getNetworkErrorMessage(e, "Connection");
@@ -1271,8 +1309,7 @@ public class SpeleoDBController implements Initializable {
                         }
                     });
                 }
-            } finally {
-                setUILoadingState(false);
+                setUILoadingState(LoadingState.IDLE);
             }
         });
     }
@@ -1287,11 +1324,11 @@ public class SpeleoDBController implements Initializable {
         String disconnectedInstance = speleoDBService != null ? speleoDBService.getSDBInstance() : "SpeleoDB";
 
         if (pendingOpenLock != null) {
-            setUILoadingState(true);
+            setUILoadingState(LoadingState.DISCONNECTING);
             parentPlugin.executorService.execute(() -> {
                 boolean released = releasePendingOpenLock();
                 Platform.runLater(() -> {
-                    setUILoadingState(false);
+                    setUILoadingState(LoadingState.IDLE);
                     if (released) {
                         disconnectFromSpeleoDB();
                     }
@@ -1323,12 +1360,10 @@ public class SpeleoDBController implements Initializable {
         projectSearchField.clear();
 
         // Update UI state for disconnected mode
-        connectionButton.setText("CONNECT");
-        javafx.scene.layout.GridPane.setColumnSpan(connectionButton, 1); // Span only 1 column (45%)
+        connectionButton.setText(DIALOGS.BUTTON_CONNECT);
         signupButton.setVisible(true);
 
-        projectActionsPane.setVisible(false);
-        projectsListingPane.setVisible(false);
+        showAccount();
         createNewProjectButton.setDisable(true);
         refreshProjectsButton.setDisable(true);
 
@@ -1370,16 +1405,16 @@ public class SpeleoDBController implements Initializable {
      * preventing NullPointerExceptions when called from background threads before the
      * FXMLLoader has injected the @FXML fields.
      *
-     * @param loading true to disable UI elements (loading state), false to enable them
+     * @param state the operation to display, or IDLE when it finishes
      */
-    private void setUILoadingState(boolean loading) {
+    private void setUILoadingState(LoadingState state) {
         // Wait for FXML to be fully initialized before accessing UI components.
         // This is necessary because the singleton controller instance is created before
         // FXML loading, so background threads might try to access UI components before
         // they're injected by FXMLLoader.
         try {
             // Wait up to 10 seconds for FXML initialization - this should be more than enough
-            if (!fxmlInitializedLatch.await(10, TimeUnit.SECONDS)) {
+            if (!Platform.isFxApplicationThread() && !fxmlInitializedLatch.await(10, TimeUnit.SECONDS)) {
                 logger.error("Timeout waiting for FXML initialization in setUILoadingState");
                 return;
             }
@@ -1389,31 +1424,40 @@ public class SpeleoDBController implements Initializable {
             return;
         }
 
-        Platform.runLater(() -> {
-            boolean busy = loading || replacementInProgress.get() || uploadInProgress.get();
-            // Project-related controls
-            projectListView.setDisable(busy);
-            createNewProjectButton.setDisable(busy);
-            refreshProjectsButton.setDisable(busy);
-            sortByNameButton.setDisable(busy);
-            sortByDateButton.setDisable(busy);
+        if (Platform.isFxApplicationThread()) {
+            applyLoadingState(state);
+        } else {
+            Platform.runLater(() -> applyLoadingState(state));
+        }
+    }
 
-            serverProgressIndicator.setVisible(busy);
+    private void applyLoadingState(LoadingState state) {
+        LoadingState displayed = uploadInProgress.get() ? LoadingState.UPLOADING : state;
+        boolean busy = displayed != LoadingState.IDLE || replacementInProgress.get();
+        // Project-related controls
+        projectListView.setDisable(busy);
+        createNewProjectButton.setDisable(busy);
+        refreshProjectsButton.setDisable(busy);
+        sortByNameButton.setDisable(busy);
+        sortByDateButton.setDisable(busy);
 
-            setProjectActionsDisabled(busy || !hasActiveProjectLock() || !surveyLoader.canEdit(parentPlugin));
+        if (displayed != LoadingState.IDLE) {
+            serverProgressIndicator.setAccessibleText(displayed.label);
+        }
+        serverProgressIndicator.setVisible(busy);
 
-            if (connectionButton != null) {
-                connectionButton.setDisable(busy);
-            }
-            // Connection controls (only if not authenticated)
-            if (speleoDBService == null || !speleoDBService.isAuthenticated()) {
-                setConnectionFormEnabled(!busy);
-            }
+        setProjectActionsDisabled(busy || !hasActiveProjectLock() || !surveyLoader.canEdit(parentPlugin));
 
-            // Titled panes for visual feedback
-            projectsListingPane.setDisable(busy);
-            projectActionsPane.setDisable(busy);
-        });
+        if (connectionButton != null) {
+            connectionButton.setDisable(busy);
+        }
+        // Connection controls (only if not authenticated)
+        if (speleoDBService == null || !speleoDBService.isAuthenticated()) {
+            setConnectionFormEnabled(!busy);
+        }
+
+        projectsTab.setDisable(busy || speleoDBService == null || !speleoDBService.isAuthenticated());
+        surveyTab.setDisable(busy || !surveyAvailable);
     }
 
     /**
@@ -1430,7 +1474,7 @@ public class SpeleoDBController implements Initializable {
             TmlSurveyFile.stage(input, target);
         }
 
-        setUILoadingState(true);
+        setUILoadingState(LoadingState.IMPORTING);
 
         loadSurveyAsync(target.toFile(),
             // Load succeeded — update UI, then proceed with upload
@@ -1536,6 +1580,8 @@ public class SpeleoDBController implements Initializable {
         projectButtons.clear();
         FilteredList<Button> matches = new FilteredList<>(projectButtons);
         projectListView.setItems(matches);
+        projectCountLabel.textProperty().bind(Bindings.createStringBinding(() -> matches.size() == 1
+                ? MESSAGES.SINGLE_PROJECT : MESSAGES.PROJECT_COUNT.formatted(matches.size()), matches));
         Label emptyMessage = new Label(MESSAGES.NO_PROJECTS);
         projectListView.setPlaceholder(emptyMessage);
         clearProjectSearchButton.visibleProperty().bind(projectSearchField.textProperty().isNotEmpty());
@@ -1548,19 +1594,28 @@ public class SpeleoDBController implements Initializable {
             if (event.getCode() == KeyCode.ESCAPE && !projectSearchField.getText().isEmpty()) {
                 projectSearchField.clear();
                 event.consume();
+            } else if (event.getCode() == KeyCode.DOWN && !projectListView.isDisabled() && !matches.isEmpty()) {
+                projectListView.requestFocus();
+                projectListView.getSelectionModel().selectFirst();
+                projectListView.scrollTo(0);
+                event.consume();
+            }
+        });
+        projectListView.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ENTER && event.getTarget() == projectListView && !projectListView.isDisabled()) {
+                Button selected = projectListView.getSelectionModel().getSelectedItem();
+                if (selected != null && !selected.isDisabled()) {
+                    event.consume();
+                    selected.fire();
+                }
             }
         });
         projectSearchField.textProperty().addListener((observable, previous, text) -> {
-            String query = normalizeProjectName(text);
-            emptyMessage.setText(query.isEmpty() ? MESSAGES.NO_PROJECTS : MESSAGES.NO_MATCHING_PROJECTS);
-            matches.setPredicate(query.isEmpty() ? null
-                    : button -> ((String) button.getProperties().get(PROJECT_SEARCH_KEY)).contains(query));
+            ProjectSearchKey query = ProjectSearchKey.from(text);
+            emptyMessage.setText(query.compact().isEmpty() ? MESSAGES.NO_PROJECTS : MESSAGES.NO_MATCHING_PROJECTS);
+            matches.setPredicate(query.compact().isEmpty() ? null
+                    : button -> ((ProjectSearchKey) button.getProperties().get(PROJECT_SEARCH_KEY)).matches(query));
         });
-    }
-
-    private static String normalizeProjectName(String name) {
-        return SpeleoDBConstants.PROJECT_NAME_SEPARATORS.matcher(name.toLowerCase(Locale.ROOT))
-                .replaceAll(" ").trim();
     }
 
     /**
@@ -1574,7 +1629,15 @@ public class SpeleoDBController implements Initializable {
         // Initialize the button and set its graphic to the provided card.
         Button button = new Button();
         button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
-        button.setGraphic(card);
+        Label chevron = new Label(MESSAGES.PROJECT_CHEVRON);
+        chevron.getStyleClass().add("project-chevron");
+        HBox row = new HBox(card, chevron);
+        row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        HBox.setHgrow(card, Priority.ALWAYS);
+        row.setMaxWidth(Double.MAX_VALUE);
+        button.setGraphic(row);
+        button.getStyleClass().add("project-row");
+        button.setAccessibleText(projectItem.getString(JSON_FIELDS.NAME));
 
         // Make the button scale with the ListView width
         button.setMaxWidth(Double.MAX_VALUE);
@@ -1584,7 +1647,7 @@ public class SpeleoDBController implements Initializable {
         button.setOnAction(event -> selectProject(projectItem));
 
         // Normalize once per card so typing only scans cached search keys.
-        button.getProperties().put(PROJECT_SEARCH_KEY, normalizeProjectName(projectItem.getString(JSON_FIELDS.NAME)));
+        button.getProperties().put(PROJECT_SEARCH_KEY, ProjectSearchKey.from(projectItem.getString(JSON_FIELDS.NAME)));
         button.setUserData(projectItem);
         return button;
     }
@@ -1598,61 +1661,39 @@ public class SpeleoDBController implements Initializable {
     private VBox createProjectCard(JsonObject projectItem) {
         VBox card = new VBox();
 
-        /* Setting the name of the project */
-        String name = projectItem.getString("name");
-        Text nameText = new Text(name);
-        nameText.setFont(Font.font(Font.getDefault().getName(), FontWeight.BOLD, Font.getDefault().getSize()));
-        card.getChildren().add(nameText);
-        card.getChildren().add(new Text(projectItem.getString("permission")));
-
-        /* Setting the mutex state of the project */
-        JsonValue mutex = projectItem.get("active_mutex");
-        if (mutex.getValueType() == JsonValue.ValueType.NULL) {
-            card.getChildren().add(new Text("Not Locked"));
-        } else {
-            JsonObject mutexObj = mutex.asJsonObject();
-            card.getChildren().add(new Text("Locked"));
-            card.getChildren().add(new Text("by " + mutexObj.getString("user")));
-
-            String creationDate = mutexObj.getString("creation_date");
-            LocalDateTime creationDateTime = LocalDateTime.parse(creationDate.substring(0, creationDate.lastIndexOf('.')));
-            card.getChildren().add(new Text("on " + creationDateTime.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))));
-
-            String modifiedDate = mutexObj.getString("modified_date");
-            LocalDateTime modifiedDateTime = LocalDateTime.parse(modifiedDate.substring(0, modifiedDate.lastIndexOf('.')));
-            card.getChildren().add(new Text("(mod) " + modifiedDateTime.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))));
+        Label title = new Label(projectItem.getString(JSON_FIELDS.NAME));
+        title.getStyleClass().add("project-name");
+        title.setWrapText(true);
+        String permission = projectItem.getString(JSON_FIELDS.PERMISSION).replace('_', ' ').toLowerCase(Locale.ROOT);
+        if (!permission.isEmpty()) {
+            permission = Character.toUpperCase(permission.charAt(0)) + permission.substring(1);
+        }
+        JsonObject lock = projectItem.isNull(JSON_FIELDS.ACTIVE_MUTEX) ? null : projectItem.getJsonObject(JSON_FIELDS.ACTIVE_MUTEX);
+        String status = lock == null ? MESSAGES.UNLOCKED : MESSAGES.LOCKED_BY + lock.getString(JSON_FIELDS.USER);
+        Label metadata = new Label(MESSAGES.PROJECT_ACCESS_STATUS.formatted(permission, status));
+        metadata.setWrapText(true);
+        metadata.getStyleClass().add("project-metadata");
+        card.getChildren().addAll(title, metadata);
+        if (lock != null) {
+            for (String field : List.of(JSON_FIELDS.CREATION_DATE, JSON_FIELDS.MODIFIED_DATE)) {
+                String timestamp = lock.getString(field);
+                LocalDateTime time = LocalDateTime.parse(timestamp, DateTimeFormatter.ISO_DATE_TIME);
+                String prefix = field.equals(JSON_FIELDS.CREATION_DATE) ? MESSAGES.LOCK_CREATED : MESSAGES.LOCK_UPDATED;
+                Label detail = new Label(prefix + time.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)));
+                detail.getStyleClass().add("project-metadata");
+                detail.setWrapText(true);
+                card.getChildren().add(detail);
+            }
         }
 
         card.setMaxWidth(Double.MAX_VALUE);
         return card;
     }
 
-    /**
-     * Handles the response from the project listing request and updates the UI.
-     *
-     * @param projectList A JsonArray containing the list of projects.
-     */
-    private void handleProjectListResponse(JsonArray projectList) {
-        logger.info("Project listing successful on " + speleoDBService.getSDBInstance());
-
-        // Cache the project data for sorting without API calls
-        cachedProjectList = projectList;
-
-        // Use the shared method to rebuild the project list
-        rebuildProjectListFromCache();
-    }
-
-    /**
-     * Shared method to rebuild the project list from cached data.
-     * Used by both refresh and sort operations to ensure consistent behavior.
-     */
     private void rebuildProjectListFromCache() {
-        Platform.runLater(() -> {
-            JsonArray projectList = cachedProjectList;
-            if (projectList != null) {
-                displayProjects(projectList);
-            }
-        });
+        if (cachedProjectList != null) {
+            displayProjects(cachedProjectList);
+        }
     }
 
     void displayProjects(JsonArray projectList) {
@@ -1687,34 +1728,54 @@ public class SpeleoDBController implements Initializable {
         logger.debug("Project list rebuilt with " + projects.size() + " projects");
     }
 
-    private void listProjects(Boolean resetUILoadingState) {
-        logger.info("Listing Projects on " + speleoDBService.getSDBInstance());
+    private void listProjects(boolean foregroundRefresh) {
+        long request = ++latestListingRequest;
+        SpeleoDBService service = speleoDBService;
+        long generation = service.sessionGeneration();
+        if (foregroundRefresh) {
+            foregroundListingRequest = request;
+            setUILoadingState(LoadingState.REFRESHING);
+        }
+        logger.info("Listing Projects on " + service.getSDBInstance());
 
         parentPlugin.executorService.execute(() -> {
             try {
-                JsonArray projectList = speleoDBService.listProjects();
-                handleProjectListResponse(projectList);
+                JsonArray projects = service.listProjects();
+                Platform.runLater(() -> finishProjectListing(service, generation, request, projects, null));
             } catch (Exception e) {
-                String errorMessage = getNetworkErrorMessage(e, "Project listing");
-                logger.error("Failed to list projects: " + getSafeErrorMessage(e));
-
-                Platform.runLater(() -> {
-                    if (isServerOfflineError(e)) {
-                        showErrorAnimation("Can't reach server");
-                        SpeleoDBModals.showError("Server Offline", errorMessage);
-                    } else if (isTimeoutError(e)) {
-                        showErrorAnimation("Request timed out");
-                        SpeleoDBModals.showError("Request Timeout", errorMessage);
-                    } else {
-                        showErrorAnimation("Failed to Load Projects");
-                    }
-                });
-            } finally {
-                if (resetUILoadingState) {
-                    setUILoadingState(false);
-                }
+                Platform.runLater(() -> finishProjectListing(service, generation, request, null, e));
             }
         });
+    }
+
+    private void finishProjectListing(SpeleoDBService service, long generation, long request,
+            JsonArray projects, Exception failure) {
+        if (service != speleoDBService || generation != service.sessionGeneration()) {
+            return;
+        }
+        if (request == foregroundListingRequest) {
+            setUILoadingState(LoadingState.IDLE);
+        }
+        if (request != latestListingRequest) {
+            return;
+        }
+        if (failure == null) {
+            cachedProjectList = projects;
+            rebuildProjectListFromCache();
+            logger.info("Project listing successful on " + service.getSDBInstance());
+            return;
+        }
+        String errorMessage = getNetworkErrorMessage(failure, "Project listing");
+        logger.error("Failed to list projects: " + getSafeErrorMessage(failure));
+        if (isServerOfflineError(failure)) {
+            showErrorAnimation("Can't reach server");
+            SpeleoDBModals.showError("Server Offline", errorMessage);
+        } else if (isTimeoutError(failure)) {
+            showErrorAnimation("Request timed out");
+            SpeleoDBModals.showError("Request Timeout", errorMessage);
+        } else {
+            showErrorAnimation("Failed to Load Projects");
+        }
     }
 
     private void listProjects() {
@@ -1734,11 +1795,7 @@ public class SpeleoDBController implements Initializable {
 
         logger.info("User requested project list refresh");
 
-        setUILoadingState(true);
-
-        parentPlugin.executorService.execute(() -> {
-            listProjects(true);
-        });
+        listProjects(true);
     }
 
     /**
@@ -1777,17 +1834,9 @@ public class SpeleoDBController implements Initializable {
      * Updates the visual style of sorting buttons based on current sort mode
      */
     private void updateSortButtonStyles() {
-        if (currentSortMode == SortMode.BY_NAME) {
-            sortByNameButton.getStyleClass().clear();
-            sortByNameButton.getStyleClass().add("sort-button-active");
-            sortByDateButton.getStyleClass().clear();
-            sortByDateButton.getStyleClass().add("sort-button");
-        } else {
-            sortByNameButton.getStyleClass().clear();
-            sortByNameButton.getStyleClass().add("sort-button");
-            sortByDateButton.getStyleClass().clear();
-            sortByDateButton.getStyleClass().add("sort-button-active");
-        }
+        var active = javafx.css.PseudoClass.getPseudoClass("active");
+        sortByNameButton.pseudoClassStateChanged(active, currentSortMode == SortMode.BY_NAME);
+        sortByDateButton.pseudoClassStateChanged(active, currentSortMode == SortMode.BY_DATE);
     }
 
     /**
@@ -1813,7 +1862,7 @@ public class SpeleoDBController implements Initializable {
             NewProjectDialog.ProjectData projectData = result.get();
             logger.info("Creating new project: " + projectData.getName());
 
-            setUILoadingState(true);
+            setUILoadingState(LoadingState.CREATING);
 
             parentPlugin.executorService.execute(() -> {
                 boolean selectionScheduled = false;
@@ -1853,7 +1902,7 @@ public class SpeleoDBController implements Initializable {
                 } finally {
                     // Once selection starts, its completion callbacks own the busy state.
                     if (!selectionScheduled) {
-                        setUILoadingState(false);
+                        setUILoadingState(LoadingState.IDLE);
                     }
                 }
             });
@@ -1881,7 +1930,7 @@ public class SpeleoDBController implements Initializable {
                 finishFailedOpen(project);
                 logger.error("Could not open project", e);
                 Platform.runLater(() -> {
-                    setUILoadingState(false);
+                    setUILoadingState(LoadingState.IDLE);
                     showSurveyFailure(e, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false);
                 });
             }
@@ -2037,7 +2086,7 @@ public class SpeleoDBController implements Initializable {
                         onLoaded.run();
 
                         // Update UI first, then do background tasks
-                        setUILoadingState(false);
+                        setUILoadingState(LoadingState.IDLE);
 
                         checkAndUpdateSpeleoDBId(project);
                         listProjects();
@@ -2054,7 +2103,7 @@ public class SpeleoDBController implements Initializable {
                     logger.error(errorMessage);
                     Platform.runLater(() -> {
                         showSurveyFailure(e, DIALOGS.TITLE_PROJECT_OPEN_ERROR, false);
-                        setUILoadingState(false);
+                        setUILoadingState(LoadingState.IDLE);
                     });
                 }, contextValid);
         } else {
@@ -2063,7 +2112,7 @@ public class SpeleoDBController implements Initializable {
                 onFailure.run();
                 Platform.runLater(() -> {
                     SpeleoDBModals.showSurveyError(DIALOGS.TITLE_PROJECT_OPEN_ERROR, MESSAGES.DOWNLOAD_FAILED);
-                    setUILoadingState(false);
+                    setUILoadingState(LoadingState.IDLE);
                 });
             });
         }
@@ -2106,18 +2155,18 @@ public class SpeleoDBController implements Initializable {
     /** Selects the loaded project while keeping lock ownership separate from read-only display. */
     private void showProjectActions(JsonObject project, boolean hasWriteAccess) {
         currentProject = hasWriteAccess ? project : null;
-        uploadMessageTextField.clear();
-        projectActionsPane.setText(String.format(MESSAGES.PROJECT_PANE_TITLE, project.getString(JSON_FIELDS.NAME)));
-        projectActionsPane.setVisible(true);
-        projectsListingPane.setExpanded(false);
-        projectActionsPane.setExpanded(true);
+        uploadMessageArea.clear();
+        surveyAvailable = true;
+        surveyName.setText(project.getString(JSON_FIELDS.NAME));
+        surveyTab.setDisable(serverProgressIndicator.isVisible());
+        navigation.getSelectionModel().select(surveyTab);
         setProjectActionsDisabled(!hasWriteAccess);
         setupProjectStatusMessage(hasWriteAccess);
     }
 
     private void setProjectActionsDisabled(boolean disabled) {
         uploadButton.setDisable(disabled);
-        uploadMessageTextField.setDisable(disabled);
+        uploadMessageArea.setDisable(disabled);
         if (importFromDiskButton != null) {
             importFromDiskButton.setDisable(disabled);
         }
@@ -2128,7 +2177,7 @@ public class SpeleoDBController implements Initializable {
 
     private void finishReplacement() {
         replacementInProgress.set(false);
-        setUILoadingState(false);
+        setUILoadingState(LoadingState.IDLE);
     }
 
     private void finishFailedOpen(JsonObject project) {
@@ -2191,7 +2240,7 @@ public class SpeleoDBController implements Initializable {
                         : "Failed to download project: " + getSafeErrorMessage(e);
                 logger.error(errorMessage);
                 showSurveyFailure(e, DIALOGS.TITLE_DOWNLOAD_ERROR, true);
-                setUILoadingState(false);
+                setUILoadingState(LoadingState.IDLE);
             });
         }
     }
@@ -2208,13 +2257,13 @@ public class SpeleoDBController implements Initializable {
             return;
         }
         if (!ensureCurrentSurveySaved()) {
-            setUILoadingState(false);
+            setUILoadingState(LoadingState.IDLE);
             return;
         }
         if (uploadInProgress.get() || !replacementInProgress.compareAndSet(false, true)) {
             return;
         }
-        setUILoadingState(true);
+        setUILoadingState(LoadingState.LOADING);
 
         parentPlugin.executorService.execute(() -> {
 
@@ -2280,7 +2329,7 @@ public class SpeleoDBController implements Initializable {
         String instance;
         try {
             instance = speleoDBService.getSDBInstance();
-            setUILoadingState(true);
+            setUILoadingState(LoadingState.UPLOADING);
             long generation = speleoDBService.sessionGeneration();
             CaveSurveyInterface survey = parentPlugin.getSurvey();
             File originalSource = parentPlugin.getSurveyFile();
@@ -2296,7 +2345,7 @@ public class SpeleoDBController implements Initializable {
 
     private void finishUpload() {
         uploadInProgress.set(false);
-        Platform.runLater(() -> setUILoadingState(false));
+        Platform.runLater(() -> setUILoadingState(LoadingState.IDLE));
     }
 
     // A replacement survey must invalidate the upload even if it compares equal.
@@ -2329,7 +2378,7 @@ public class SpeleoDBController implements Initializable {
             logger.info("Upload successful.");
             Platform.runLater(() -> {
                 if (Objects.equals(currentProject, project)) {
-                    uploadMessageTextField.clear();
+                    uploadMessageArea.clear();
                     showSuccessCelebrationDialog(() -> {});
                 }
             });
@@ -2390,7 +2439,7 @@ public class SpeleoDBController implements Initializable {
      */
     @FXML
     public void onUploadSpeleoDB(ActionEvent actionEvent) throws IOException, URISyntaxException, InterruptedException {
-        String message = uploadMessageTextField.getText().strip();
+        String message = CommitMessage.normalize(uploadMessageArea.getText());
         if (message.isEmpty()) {
             logger.info(MESSAGES.UPLOAD_MESSAGE_EMPTY);
             SpeleoDBModals.showError(DIALOGS.TITLE_UPLOAD_MESSAGE_REQUIRED, MESSAGES.UPLOAD_MESSAGE_EMPTY);
@@ -2449,7 +2498,7 @@ public class SpeleoDBController implements Initializable {
         if (uploadInProgress.get() || !replacementInProgress.compareAndSet(false, true)) {
             return;
         }
-        setUILoadingState(true);
+        setUILoadingState(LoadingState.RELOADING);
 
         try {
             parentPlugin.executorService.execute(() -> {
@@ -2470,7 +2519,7 @@ public class SpeleoDBController implements Initializable {
                                 if (!shutdownInProgress && generation == speleoDBService.sessionGeneration()
                                         && Objects.equals(currentProject, project)
                                         && Objects.equals(parentPlugin.getSurveyFile(), tmlFilePath.toFile())) {
-                                    uploadMessageTextField.clear();
+                                    uploadMessageArea.clear();
                                 }
                             }, () -> replacementInProgress.set(false));
                 } catch (Exception e) {
@@ -2497,7 +2546,7 @@ public class SpeleoDBController implements Initializable {
         if (uploadInProgress.get() || !replacementInProgress.compareAndSet(false, true)) {
             return;
         }
-        setUILoadingState(true);
+        setUILoadingState(LoadingState.IMPORTING);
 
         parentPlugin.executorService.execute(() -> {
 
@@ -2558,13 +2607,8 @@ public class SpeleoDBController implements Initializable {
                     }
 
                     // Prompt for save message (reuse save UX)
-                    SpeleoDBModals.showInputDialog(
-                        "Save Project on SpeleoDB",
-                        "Save Current Project: `" + projectName + "`",
-                        SpeleoDBConstants.DIALOGS.PROMPT_LOAD_FROM_DISK_MESSAGE,
-                        "",
-                        (entered) -> {
-                            String message = entered == null ? "" : entered.trim();
+                    SpeleoDBModals.showCommitMessageDialog(projectName, DIALOGS.PROMPT_LOAD_FROM_DISK_MESSAGE,
+                        message -> {
                             if (message.isEmpty()) {
                                 logger.info(SpeleoDBConstants.MESSAGES.UPLOAD_MESSAGE_EMPTY);
                                 SpeleoDBModals.showError(SpeleoDBConstants.DIALOGS.TITLE_UPLOAD_MESSAGE_REQUIRED, SpeleoDBConstants.MESSAGES.UPLOAD_MESSAGE_EMPTY);
@@ -2811,8 +2855,7 @@ public class SpeleoDBController implements Initializable {
 
             Platform.runLater(() -> {
                 showProjectActions(project, false);
-                projectActionsPane.setExpanded(false);
-                projectsListingPane.setExpanded(true);
+                navigation.getSelectionModel().select(projectsTab);
                 showSuccessAnimation("Lock Released");
             });
 
@@ -3465,21 +3508,21 @@ public class SpeleoDBController implements Initializable {
             dialogPane.setMaxWidth(DIMENSIONS.INFO_DIALOG_PREF_WIDTH + 100); // Allow some expansion
 
             // Apply Material Design dialog styling
-            dialogPane.setStyle(STYLES.MATERIAL_INFO_DIALOG_STYLE);
+            SpeleoDBModals.applyDialogTheme(dialogPane);
 
             // Create content layout with Material Design principles
             VBox content = new VBox();
-            content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
+            content.getStyleClass().add("dialog-content");
             content.setMinHeight(Region.USE_PREF_SIZE);
             content.setPrefHeight(Region.USE_COMPUTED_SIZE);
 
             // Create title label with header from API
             Label titleLabel = new Label(header);
-            titleLabel.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
+            titleLabel.getStyleClass().add("dialog-title");
 
             // Create message label for plain text content
             Label messageLabel = new Label();
-            messageLabel.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+            messageLabel.getStyleClass().add("dialog-message");
             messageLabel.setWrapText(true);
             messageLabel.setMinWidth(DIMENSIONS.INFO_DIALOG_MIN_WIDTH - 48); // Account for padding
             messageLabel.setPrefWidth(DIMENSIONS.INFO_DIALOG_PREF_WIDTH - 48); // Account for padding
@@ -3500,31 +3543,6 @@ public class SpeleoDBController implements Initializable {
             // Add Material Design button
             ButtonType gotItButton = BUTTON_TYPES.FAST_GOT_IT;
             dialogPane.getButtonTypes().add(gotItButton);
-
-            // Style the button with Material Design - delay to ensure button exists
-            Platform.runLater(() -> {
-                javafx.scene.control.Button button = (javafx.scene.control.Button) dialogPane.lookupButton(gotItButton);
-                if (button != null) {
-                    // Set initial style
-                    button.setStyle(STYLES.MATERIAL_BUTTON_STYLE);
-
-                    // Add hover effects that maintain consistent size and text
-                    button.setOnMouseEntered(e -> {
-                        if (!button.getStyle().equals(STYLES.MATERIAL_BUTTON_HOVER_STYLE)) {
-                            button.setStyle(STYLES.MATERIAL_BUTTON_HOVER_STYLE);
-                        }
-                    });
-
-                    button.setOnMouseExited(e -> {
-                        if (!button.getStyle().equals(STYLES.MATERIAL_BUTTON_STYLE)) {
-                            button.setStyle(STYLES.MATERIAL_BUTTON_STYLE);
-                        }
-                    });
-
-                    // Ensure button text never changes
-                    button.setText(DIALOGS.BUTTON_GOT_IT);
-                }
-            });
 
             // Set owner for proper modal behavior
             if (speleoDBAnchorPane.getScene() != null && speleoDBAnchorPane.getScene().getWindow() != null) {
@@ -3553,6 +3571,7 @@ public class SpeleoDBController implements Initializable {
             logger.error("Error creating information popup", e);
             // Return a simple fallback dialog
             Dialog<Void> fallbackDialog = new Dialog<>();
+            SpeleoDBModals.applyDialogTheme(fallbackDialog.getDialogPane());
             fallbackDialog.setTitle(title);
             fallbackDialog.setContentText(message);
             fallbackDialog.getDialogPane().getButtonTypes().add(BUTTON_TYPES.FAST_GOT_IT);
@@ -3818,25 +3837,25 @@ public class SpeleoDBController implements Initializable {
             dialogPane.setMinHeight(DIMENSIONS.INFO_DIALOG_MIN_HEIGHT);
             dialogPane.setPrefHeight(Region.USE_COMPUTED_SIZE);
 
-            dialogPane.setStyle(STYLES.MATERIAL_INFO_DIALOG_STYLE);
+            SpeleoDBModals.applyDialogTheme(dialogPane);
 
             VBox content = new VBox();
-            content.setStyle(STYLES.MATERIAL_INFO_CONTENT_STYLE);
+            content.getStyleClass().add("dialog-content");
 
             Label titleLabel = new Label(MESSAGES.UPDATE_DIALOG_HEADER);
-            titleLabel.setStyle(STYLES.MATERIAL_INFO_TITLE_STYLE);
+            titleLabel.getStyleClass().add("dialog-title");
 
             Label messageLabel = new Label(String.format(MESSAGES.UPDATE_DOWNLOAD_SUCCESS, version));
-            messageLabel.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+            messageLabel.getStyleClass().add("dialog-message");
             messageLabel.setWrapText(true);
 
             Label changelogLabel = new Label(changelog);
-            changelogLabel.setStyle(STYLES.MATERIAL_INFO_TEXT_STYLE);
+            changelogLabel.getStyleClass().add("dialog-message");
             changelogLabel.setWrapText(true);
 
             // Add restart warning with material design warning style
             Label restartWarningLabel = new Label(MESSAGES.UPDATE_RESTART_WARNING);
-            restartWarningLabel.setStyle(STYLES.MATERIAL_WARNING_TEXT_STYLE);
+            restartWarningLabel.getStyleClass().add("dialog-warning");
             restartWarningLabel.setWrapText(true);
             restartWarningLabel.setMinWidth(DIMENSIONS.INFO_DIALOG_MIN_WIDTH - 48); // Account for padding
             restartWarningLabel.setPrefWidth(DIMENSIONS.INFO_DIALOG_PREF_WIDTH - 48); // Account for padding
@@ -3847,15 +3866,6 @@ public class SpeleoDBController implements Initializable {
 
             ButtonType gotItButton = BUTTON_TYPES.FAST_GOT_IT;
             dialogPane.getButtonTypes().add(gotItButton);
-
-            Platform.runLater(() -> {
-                javafx.scene.control.Button button = (javafx.scene.control.Button) dialogPane.lookupButton(gotItButton);
-                if (button != null) {
-                    button.setStyle(STYLES.MATERIAL_BUTTON_STYLE);
-                    button.setOnMouseEntered(e -> button.setStyle(STYLES.MATERIAL_BUTTON_HOVER_STYLE));
-                    button.setOnMouseExited(e -> button.setStyle(STYLES.MATERIAL_BUTTON_STYLE));
-                }
-            });
 
             if (speleoDBAnchorPane.getScene() != null && speleoDBAnchorPane.getScene().getWindow() != null) {
                 updateDialog.initOwner(speleoDBAnchorPane.getScene().getWindow());

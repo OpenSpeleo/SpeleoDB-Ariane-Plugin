@@ -316,11 +316,12 @@ class SpeleoDBUploadLifecycleTest {
             Platform.runLater(started::countDown);
         }
         assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-        var message = new javafx.scene.control.TextField("pending commit");
-        var actions = new javafx.scene.control.TitledPane();
-        set("uploadMessageTextField", message);
-        set("projectActionsPane", actions);
-        set("projectsListingPane", new javafx.scene.control.TitledPane());
+        var message = new javafx.scene.control.TextArea("pending commit");
+        var actions = new javafx.scene.control.Tab();
+        set("uploadMessageArea", message);
+        set("surveyTab", actions);
+        set("surveyAvailable", true);
+        set("projectsTab", new javafx.scene.control.Tab());
         set("serverProgressIndicator", new javafx.scene.control.ProgressIndicator());
         set("projectListView", new javafx.scene.control.ListView<>());
         for (String field : new String[] {"uploadButton", "createNewProjectButton", "refreshProjectsButton",

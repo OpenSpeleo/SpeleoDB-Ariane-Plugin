@@ -3,6 +3,7 @@ package org.speleodb.ariane.plugin.speleodb;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.DIMENSIONS;
 import org.speleodb.ariane.plugin.speleodb.SpeleoDBConstants.ICONS;
@@ -36,8 +37,7 @@ public class SpeleoDBTooltips {
     private static final List<Timeline> runningAnimations = new ArrayList<>();
 
     // Global references for the tooltip system
-    private static Window mainWindow;
-    private static boolean initialized = false;
+    private static Supplier<Window> ownerWindow;
 
     /**
      * Tooltip type enumeration with styling configuration
@@ -87,18 +87,12 @@ public class SpeleoDBTooltips {
      * @param stage the main application stage
      */
     public static void initialize(Stage stage) {
-        if (initialized) {
-            logger.warn("Tooltip system already initialized");
-            return;
-        }
-
         if (stage == null) {
             logger.error("Cannot initialize tooltip system - stage is null");
             return;
         }
 
-        mainWindow = stage;
-        initialized = true;
+        ownerWindow = () -> stage;
         logger.info("Tooltip system initialized successfully with stage");
     }
 
@@ -109,18 +103,13 @@ public class SpeleoDBTooltips {
      * @param scene the main application scene
      */
     public static void initialize(Scene scene) {
-        if (initialized) {
-            logger.warn("Tooltip system already initialized");
-            return;
-        }
-
-        if (scene == null || scene.getWindow() == null) {
+        if (scene == null) {
             logger.error("Cannot initialize tooltip system - invalid scene");
             return;
         }
 
-        mainWindow = scene.getWindow();
-        initialized = true;
+        // The host can attach the scene to its window after loading the plugin.
+        ownerWindow = scene::getWindow;
     }
 
     /**
@@ -188,8 +177,9 @@ public class SpeleoDBTooltips {
         }
 
         // Check if system is initialized
-        if (!initialized || mainWindow == null) {
-            logger.error("Tooltip system not initialized. Call SpeleoDBTooltips.initialize() first.");
+        Window mainWindow = ownerWindow == null ? null : ownerWindow.get();
+        if (mainWindow == null || !mainWindow.isShowing()) {
+            logger.debug("Tooltip has no visible owner window");
             return;
         }
 
@@ -215,24 +205,17 @@ public class SpeleoDBTooltips {
             tooltipLabel.setPrefWidth(Label.USE_COMPUTED_SIZE);
 
             // Add label to popup
+            tooltipLabel.getStylesheets().add(SpeleoDBTooltips.class.getResource(STYLES.MAIN_CSS_PATH).toExternalForm());
             tooltipPopup.getContent().add(tooltipLabel);
 
             // First show the popup at a temporary position to get its actual size
             double tempX = mainWindow.getX();
             double y = mainWindow.getY() + 50; // 50px from top of window
 
+            tooltipLabel.setOpacity(type.fadeIn ? 0.0 : 1.0);
+
             // Show the popup to render it
             tooltipPopup.show(mainWindow, tempX, y);
-
-            // Load CSS if not already loaded
-            if (tooltipLabel.getScene() != null && tooltipLabel.getScene().getStylesheets().isEmpty()) {
-                tooltipLabel.getScene().getStylesheets().add(
-                    SpeleoDBTooltips.class.getResource(STYLES.MAIN_CSS_PATH).toExternalForm()
-                );
-            }
-
-            // Set initial opacity
-            tooltipPopup.setOpacity(type.fadeIn ? 0.0 : 1.0);
 
             // Now get the actual width and reposition to center
             Platform.runLater(() -> {
@@ -302,8 +285,7 @@ public class SpeleoDBTooltips {
         }
         runningAnimations.clear();
 
-        mainWindow = null;
-        initialized = false;
+        ownerWindow = null;
     }
 
     /**
@@ -312,6 +294,6 @@ public class SpeleoDBTooltips {
      * @return true if initialized, false otherwise
      */
     public static boolean isInitialized() {
-        return initialized;
+        return ownerWindow != null && ownerWindow.get() != null;
     }
 }

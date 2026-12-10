@@ -146,7 +146,7 @@ public class NewProjectDialog extends Dialog<NewProjectDialog.ProjectData> {
         setResizable(false);
 
         // Set button types
-        ButtonType saveButtonType = new ButtonType(DIALOGS.BUTTON_SAVE_CHANGES, ButtonBar.ButtonData.OK_DONE);
+        ButtonType saveButtonType = new ButtonType(DIALOGS.BUTTON_CREATE_PROJECT, ButtonBar.ButtonData.OK_DONE);
         ButtonType cancelButtonType = new ButtonType(DIALOGS.BUTTON_CANCEL, ButtonBar.ButtonData.CANCEL_CLOSE);
         getDialogPane().getButtonTypes().addAll(saveButtonType, cancelButtonType);
 
@@ -163,7 +163,8 @@ public class NewProjectDialog extends Dialog<NewProjectDialog.ProjectData> {
         getDialogPane().setMaxHeight(600);
 
         // Apply CSS stylesheet to the dialog
-        getDialogPane().getStylesheets().add(getClass().getResource(STYLES.MAIN_CSS_PATH).toExternalForm());
+        SpeleoDBModals.applyDialogTheme(getDialogPane());
+        getDialogPane().setHeaderText(DIALOGS.TITLE_CREATE_NEW_PROJECT);
     }
 
     private void createDialogContent() {

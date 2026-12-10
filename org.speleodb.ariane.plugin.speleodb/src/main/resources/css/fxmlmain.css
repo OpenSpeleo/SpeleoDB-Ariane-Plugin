@@ -54,582 +54,334 @@
     font-weight: 900;
     src: url('../fonts/Lato-BlackItalic.ttf');
 }
-/* Actual CSS for the plugin */
 
-/* Global Lato font and size for all elements */
-* {
-    font-family: "Lato", "Arial", "Helvetica", "sans-serif" ;
-    -fx-font-family: "Lato", "Arial", "Helvetica", "sans-serif";
-    font-size: 10px ;
-    -fx-font-size: 10px;
+/* Palette shared by the sidebar, standalone dialogs and popups. */
+.sdb-panel, .sdb-dialog, .tooltip-base {
+    -sdb-ink: #f1f5f9;
+    -sdb-muted: #b1bfd1;
+    -sdb-header: #1e293b;
+    -sdb-primary: #ddd6fe;
+    -sdb-on-primary: #24173f;
+    -sdb-secondary: #303d52;
+    -sdb-canvas: #0f172a;
+    -sdb-input: #101a2d;
+    -sdb-line: #5d6c83;
+    -sdb-focus: #c4b5fd;
+    -sdb-selected: #34294e;
+    -fx-base: -sdb-header;
+    -fx-background: -sdb-canvas;
+    -fx-control-inner-background: -sdb-input;
+    -fx-text-base-color: -sdb-ink;
+    -fx-text-background-color: -sdb-ink;
+    -fx-accent: -sdb-primary;
+    -fx-focus-color: -sdb-focus;
+    -fx-faint-focus-color: transparent;
+    -fx-font-family: "Lato";
+    -fx-font-size: 13px;
 }
+.sdb-panel .text, .sdb-dialog .text, .tooltip-base .text { -fx-font-family: "Lato"; }
 
-.bold{
-    font-weight: bold;
+/* The finder stays in view while the project rows scroll. */
+.project-browser {
+    -fx-padding: 0 2 6;
+    -fx-background-color: -sdb-canvas;
+}
+.finder-header {
+    -fx-background-color: -sdb-header;
+    -fx-background-radius: 6;
+    -fx-padding: 8 10 10 10;
+}
+.finder-title, .finder-title .text {
+    -fx-font-size: 16px;
     -fx-font-weight: bold;
-
+    -fx-text-fill: #ffffff;
 }
-
-.normalweight{
-    font-weight: normal;
-    -fx-font-weight: normal;
-
-}
-
-.big{
-    font-size: 16;
-    -fx-font-size: 16;
-}
-
-.small {
-    font-size: 10;
-    -fx-font-size: 10;
-}
-
-/* Sorting buttons styles */
-.sort-button {
-    -fx-font-family: "System";
-    -fx-font-size: 10;
-    -fx-font-weight: bold;
-    -fx-background-color: -aggregator-bg-color;
-    -fx-text-fill: -text-neutral-fill;
-    -fx-border-color: -text-neutral-fill;
-    -fx-border-width: 1px;
-    -fx-border-radius: 3px;
-    -fx-background-radius: 3px;
-}
-
-.sort-button:hover {
-    -fx-background-color: -hover-color;
-    -fx-text-fill: white;
-}
-
-.sort-button-active {
-    -fx-font-family: "System";
-    -fx-font-size: 10;
-    -fx-font-weight: bold;
-    -fx-background-color: -hover-color;
-    -fx-text-fill: white;
-    -fx-border-color: white;
-    -fx-border-width: 2px;
-    -fx-border-radius: 3px;
-    -fx-background-radius: 3px;
-}
-
-.sort-button-active:hover {
-    -fx-text-fill: black;
-}
-
-.aggregator{
-    font-size: 10;
-    -fx-font-size: 10;
-    background-color: -aggregator-bg-color;
-    -fx-background-color:  -aggregator-bg-color;
-}
-/* ScrollPane styling to maintain aggregator appearance */
-.aggregator .scroll-pane {
-    -fx-background-color: -aggregator-bg-color;
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
-}
-
-.aggregator .scroll-pane .viewport {
-    -fx-background-color: -aggregator-bg-color;
-}
-
-.aggregator .scroll-pane .corner {
-    -fx-background-color: -aggregator-bg-color;
-}
-
-.aggregator .scroll-pane .scroll-bar:vertical {
-    -fx-background-color: -aggregator-bg-color;
-    -fx-border-color: transparent;
-}
-
-.aggregator .scroll-pane .scroll-bar:vertical .track {
-    -fx-background-color: derive(-aggregator-bg-color, 20%);
-    -fx-border-color: transparent;
-}
-
-.aggregator .scroll-pane .scroll-bar:vertical .thumb {
-    -fx-background-color: -text-neutral-fill;
-    -fx-border-radius: 3px;
-    -fx-background-radius: 3px;
-}
-
-.aggregator .scroll-pane .scroll-bar:vertical .thumb:hover {
-    -fx-background-color: -hover-color;
-}
-
-.aggregator .scroll-pane .scroll-bar:vertical .increment-button,
-.aggregator .scroll-pane .scroll-bar:vertical .decrement-button {
-    -fx-background-color: derive(-aggregator-bg-color, 20%);
-    -fx-border-color: transparent;
-}
-
-.aggregator .scroll-pane .scroll-bar:vertical .increment-arrow,
-.aggregator .scroll-pane .scroll-bar:vertical .decrement-arrow {
-    -fx-background-color: -text-neutral-fill;
-}
-
-/* Progress Indicator styling - larger size and brighter blue color */
-.progress-indicator {
-    -fx-progress-color: #45baf0 !important;
-    -fx-pref-width: 80px !important;
-    -fx-pref-height: 80px !important;
-    -fx-max-width: 80px !important;
-    -fx-max-height: 80px !important;
-    -fx-min-width: 80px !important;
-    -fx-min-height: 80px !important;
-}
-
-.progress-indicator .indicator {
-    -fx-progress-color: #45baf0 !important;
-}
-
-.progress-indicator .track {
-    -fx-background-color: transparent !important;
-}
-
-.progress-indicator .percentage {
-    -fx-fill: #4da6ff !important;
-}
-
-/* Disabled state styling - subtle grayed out look */
-.button:disabled {
-    -fx-opacity: 0.6;
-    -fx-text-fill: #888888;
-}
-
-.text-field:disabled, .password-field:disabled {
-    -fx-opacity: 0.6;
-    -fx-text-fill: #999999;
-}
-
-.check-box:disabled {
-    -fx-opacity: 0.6;
-}
-
-.list-view:disabled {
-    -fx-opacity: 0.6;
-}
-
-.titled-pane:disabled {
-    -fx-opacity: 0.6;
-}
-
-.titled-pane:disabled .title {
-    -fx-text-fill: #888888;
-}
-
-/* Darker prompt text for better readability */
-.text-field, .text-area, .password-field {
-    -fx-prompt-text-fill: #6a6a6a;
-}
-
-/* Generic disabled scrollbar styling */
-.text-area .scroll-bar:vertical:disabled {
-    -fx-opacity: 0;
-}
-
-/* Complete scrollbar removal for no-scrollbar-textarea */
-.no-scrollbar-textarea .scroll-bar:vertical {
-    -fx-opacity: 0;
-    -fx-pref-width: 0;
-    -fx-max-width: 0;
-    -fx-min-width: 0;
-}
-
-.no-scrollbar-textarea .scroll-bar:horizontal {
-    -fx-opacity: 0;
-    -fx-pref-height: 0;
-    -fx-max-height: 0;
-    -fx-min-height: 0;
-}
-
-.no-scrollbar-textarea .scroll-pane {
-    -fx-hbar-policy: never;
-    -fx-vbar-policy: never;
-}
-
-.no-scrollbar-textarea .scroll-pane .corner {
-    -fx-opacity: 0;
-}
-
-
-/* Hide scroll arrows for the about WebView */
-#aboutWebView .scroll-bar:vertical .increment-button,
-#aboutWebView .scroll-bar:vertical .decrement-button {
-    -fx-opacity: 0;
-    -fx-cursor: default;
-}
-
-#aboutWebView .scroll-bar:horizontal .increment-button,
-#aboutWebView .scroll-bar:horizontal .decrement-button {
-    -fx-opacity: 0;
-    -fx-cursor: default;
-}
-
-
-/* ==================== MATERIAL DESIGN TOOLTIPS ==================== */
-
-/* Base tooltip style */
-.tooltip-base {
-    -fx-text-fill: white;
-    -fx-padding: 12 20;
+.text-field.finder-input {
     -fx-font-size: 14px;
-    -fx-font-weight: 600;
-    -fx-background-radius: 4;
-    -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.3), 8, 0, 0, 2);
-    -fx-alignment: center;
-}
-
-/* Success tooltip (Green) */
-.tooltip-success {
-    -fx-background-color: #4CAF50;
-}
-
-/* Error tooltip (Red) */
-.tooltip-error {
-    -fx-background-color: #F44336;
-}
-
-/* Info tooltip (Blue) */
-.tooltip-info {
-    -fx-background-color: #2196F3;
-    -fx-border-color: rgba(0,0,0,0.15);
-    -fx-border-width: 1;
-}
-
-/* Warning tooltip (Orange) */
-.tooltip-warning {
-    -fx-background-color: #FF9800;
-}
-
-/* ==================== MATERIAL DESIGN MODALS ==================== */
-
-/* Dialog pane styling */
-.material-dialog {
-    -fx-background-color: white;
-    -fx-background-radius: 8;
-    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 10, 0, 0, 4);
-}
-
-/* Dialog content container */
-.material-dialog-content {
-    -fx-background-color: white;
-    -fx-padding: 24;
-    -fx-spacing: 16;
-}
-
-/* Dialog header panel */
-.material-dialog-header {
-    -fx-background-color: transparent;
-    -fx-padding: 0 0 16 0;
-}
-
-/* Dialog title style */
-.material-dialog-title {
-    -fx-font-size: 20px;
-    -fx-font-weight: bold;
-    -fx-text-fill: #212121;
-}
-
-/* Dialog message text */
-.material-dialog-text {
-    -fx-font-size: 14px;
-    -fx-text-fill: #424242;
-    -fx-wrap-text: true;
-    -fx-line-spacing: 2;
-}
-
-/* Input field in dialogs */
-.material-input {
-    -fx-font-size: 14px;
-    -fx-padding: 8 12;
-    -fx-border-color: #BDBDBD;
-    -fx-border-width: 0 0 2 0;
-    -fx-background-color: transparent;
-    -fx-text-fill: #212121;
-}
-
-.material-input:focused {
-    -fx-border-color: #2196F3;
-}
-
-/* ==================== MATERIAL DESIGN BUTTONS ==================== */
-
-/* Base material button */
-.material-button {
-    -fx-font-size: 14px;
-    -fx-font-weight: bold;
-    -fx-padding: 12 20;
-    -fx-background-radius: 4;
-    -fx-cursor: hand;
-    -fx-alignment: center;
-    -fx-text-alignment: center;
-}
-
-/* Primary button (Blue) */
-.material-button-primary {
-    -fx-background-color: #2196F3;
-    -fx-text-fill: white;
-    -fx-effect: dropshadow(three-pass-box, rgba(33,150,243,0.3), 4, 0, 0, 2);
-}
-
-.material-button-primary:hover {
-    -fx-background-color: #1976D2;
-    -fx-effect: dropshadow(three-pass-box, rgba(25,118,210,0.4), 6, 0, 0, 3);
-}
-
-/* Success button (Green) */
-.material-button-success {
-    -fx-background-color: #4CAF50;
-    -fx-text-fill: white;
-    -fx-effect: dropshadow(three-pass-box, rgba(76,175,80,0.3), 4, 0, 0, 2);
-}
-
-.material-button-success:hover {
-    -fx-background-color: #388E3C;
-    -fx-effect: dropshadow(three-pass-box, rgba(56,142,60,0.4), 6, 0, 0, 3);
-}
-
-/* Error/Danger button (Red) */
-.material-button-error {
-    -fx-background-color: #F44336;
-    -fx-text-fill: white;
-    -fx-effect: dropshadow(three-pass-box, rgba(244,67,54,0.3), 4, 0, 0, 2);
-}
-
-.material-button-error:hover {
-    -fx-background-color: #D32F2F;
-    -fx-effect: dropshadow(three-pass-box, rgba(211,47,47,0.4), 6, 0, 0, 3);
-}
-
-/* Warning button (Orange) */
-.material-button-warning {
-    -fx-background-color: #FF9800;
-    -fx-text-fill: white;
-    -fx-effect: dropshadow(three-pass-box, rgba(255,152,0,0.3), 4, 0, 0, 2);
-}
-
-.material-button-warning:hover {
-    -fx-background-color: #F57C00;
-    -fx-effect: dropshadow(three-pass-box, rgba(245,124,0,0.4), 6, 0, 0, 3);
-}
-
-/* Button bar styling */
-.material-button-bar {
-    -fx-padding: 16px 0px 20px 0px;
-    -fx-alignment: center;
-    -fx-spacing: 12px;
-    -fx-background-color: #FAFAFA;
-    -fx-border-color: #E0E0E0;
-    -fx-border-width: 1px 0px 0px 0px;
-}
-
-/* Success celebration label */
-.success-celebration-label {
-    -fx-font-size: 24px;
-    -fx-text-fill: #4CAF50;
-    -fx-font-weight: bold;
-}
-
-/* ==================== GENERIC MATERIAL STYLES ==================== */
-
-/* White background */
-.material-white-bg {
-    -fx-background-color: white;
-}
-
-/* Transparent background */
-.material-transparent-bg {
-    -fx-background-color: transparent;
-}
-
-/* Standard padding */
-.material-padding {
-    -fx-padding: 24;
-}
-
-/* Standard spacing */
-.material-spacing {
-    -fx-spacing: 16;
-}
-
-/* ==================== MODAL INPUT FIELDS ==================== */
-
-/* Material input field base style */
-/* NOTE: Reverted to inline styles due to dynamic hover effects
-.material-input-field {
-    -fx-font-size: 14px;
-    -fx-padding: 10;
-    -fx-background-radius: 4;
-    -fx-border-radius: 4;
-    -fx-border-color: #BDBDBD;
-    -fx-border-width: 1;
-}
-
-.material-input-field:hover {
-    -fx-border-color: #2196F3;
-}
-
-.material-input-field:focused {
-    -fx-border-color: #2196F3;
+    -fx-background-color: -sdb-input;
+    -fx-border-color: #9382bd;
     -fx-border-width: 2;
+    -fx-border-radius: 4;
+    -fx-background-radius: 5;
+    -fx-padding: 6 31 6 32;
+    -fx-text-fill: -sdb-ink;
+    -fx-prompt-text-fill: -sdb-muted;
 }
-*/
-
-/* ==================== DIALOG HEADER STYLES ==================== */
-
-.dialog-header-transparent {
+.text-field.finder-input:focused { -fx-border-color: -sdb-focus; }
+.finder-icon { -fx-padding: 0 0 0 9; }
+.finder-icon SVGPath {
+    -fx-fill: transparent;
+    -fx-stroke: -sdb-focus;
+    -fx-stroke-width: 1.8;
+    -fx-stroke-line-cap: round;
+}
+.button.finder-clear {
+    -fx-padding: 1 9;
+    -fx-font-size: 18px;
     -fx-background-color: transparent;
-    -fx-padding: 0;
+    -fx-text-fill: -sdb-focus;
 }
-
-/* ==================== SUCCESS CELEBRATION ==================== */
-
-/* NOTE: Reverted to inline styles for proper spacing control
-.success-celebration-content {
-    -fx-background-color: white;
-    -fx-padding: 20;
-}
-*/
-
-/* ==================== BUTTON VARIATIONS ==================== */
-
-/* Neutral/Secondary button */
-.material-button-neutral {
-    -fx-background-color: #9E9E9E;
-    -fx-text-fill: white;
-    -fx-effect: dropshadow(three-pass-box, rgba(158,158,158,0.3), 4, 0, 0, 2);
-}
-
-.material-button-neutral:hover {
-    -fx-background-color: #757575;
-    -fx-effect: dropshadow(three-pass-box, rgba(117,117,117,0.4), 6, 0, 0, 3);
-}
-
-/* ==================== CONTENT CONTAINERS ==================== */
-
-.material-content-box {
-    -fx-background-color: white;
-    -fx-background-radius: 4;
-    -fx-padding: 24;
-    -fx-spacing: 16;
-}
-
-/* Simple dialog content without spacing */
-.material-dialog-content-simple {
-    -fx-background-color: white;
-    -fx-background-radius: 4px;
-}
-
-/* ==================== DIALOG MESSAGE STYLES ==================== */
-
-/* Generic dialog message text */
-.material-dialog-message {
-    -fx-font-size: 14px;
-    -fx-text-fill: #212121;
-    -fx-line-spacing: 2;
-    -fx-wrap-text: true;
-}
-
-/* ==================== DIALOG PANE OVERRIDE ==================== */
-
-/* NOTE: These are handled with inline styles to ensure proper dialog sizing
-/* Reset dialog pane padding */
-.dialog-pane {
-    -fx-padding: 0;
-}
-
-/* Override default dialog header panel */
-.dialog-pane .header-panel {
-    -fx-background-color: transparent;
-    -fx-padding: 0;
-}
-*/
-
-/* ==================== SUCCESS CELEBRATION LABEL ==================== */
-
-/* NOTE: Reverted to inline styles
-.success-celebration-label {
-    -fx-font-size: 24px;
-    -fx-text-fill: #4CAF50;
+.finder-count { -fx-text-fill: -sdb-muted; -fx-font-weight: bold; -fx-font-size: 12px; }
+.button.finder-sort, .button.finder-refresh, .button.finder-create {
+    -fx-font-size: 12px;
     -fx-font-weight: bold;
-}
-*/
-
-/* ==================== BUTTON BAR STYLING ==================== */
-
-/* Material Design centered button bar */
-/* NOTE: Reverted to inline CSS injection for proper button centering
-.material-button-bar-centered {
-    -fx-padding: 16 0 20 0;
-    -fx-alignment: center;
-    -fx-spacing: 12;
-    -fx-background-color: #FAFAFA;
-    -fx-border-color: #E0E0E0;
-    -fx-border-width: 1 0 0 0;
-}
-
-.material-button-bar-centered .button {
-    -fx-margin: 0 6 0 6;
-}
-*/
-
-/* ==================== DYNAMIC BUTTON STYLES ==================== */
-
-/* Base style for dynamically sized buttons */
-.material-button-dynamic {
-    -fx-font-size: 14px;
-    -fx-font-weight: bold;
-    -fx-padding: 12 20;
     -fx-background-radius: 4;
+    -fx-text-fill: -sdb-ink;
+    -fx-background-color: -sdb-secondary;
+    -fx-padding: 4 9;
+}
+.button.finder-sort:active, .button.finder-create {
+    -fx-background-color: -sdb-selected;
+    -fx-text-fill: -sdb-focus;
+}
+.button.finder-refresh, .button.finder-create { -fx-padding: 6 12; }
+.project-browser .button:hover { -fx-cursor: hand; }
+.project-browser .button:focused {
+    -fx-border-color: -sdb-focus;
+    -fx-border-radius: 4;
+    -fx-border-insets: -1;
+}
+.finder-sort:hover, .finder-refresh:hover, .finder-create:hover, .finder-clear:hover {
+    -fx-underline: true;
+}
+.finder-list {
+    -fx-padding: 1;
+    -fx-background-color: -sdb-line, -sdb-header;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 4;
+    -fx-control-inner-background: -sdb-header;
+}
+.finder-list .list-cell, .finder-list .virtual-flow { -fx-background-color: -sdb-header; -fx-padding: 0; }
+.finder-list .placeholder .label { -fx-text-fill: -sdb-muted; -fx-font-size: 13px; }
+.button.project-row {
+    -fx-alignment: center-left;
+    -fx-padding: 7 10;
+    -fx-background-color: -sdb-header;
+    -fx-background-radius: 0;
+    -fx-border-width: 0 0 1 0;
+    -fx-border-color: #364258;
+}
+.button.project-row:hover, .button.project-row:focused, .finder-list .list-cell:selected .project-row {
+    -fx-background-color: -sdb-selected;
+}
+.project-name, .project-name .text { -fx-font-weight: bold; -fx-font-size: 14px; -fx-text-fill: -sdb-ink; }
+.project-metadata, .project-metadata .text { -fx-font-size: 11px; -fx-text-fill: -sdb-muted; }
+
+.finder-count .text, .finder-sort .text, .finder-refresh .text, .finder-create .text {
+    -fx-font-size: 12px;
+}
+.finder-clear .text { -fx-font-size: 18px; }
+.finder-list .placeholder .text { -fx-font-size: 13px; }
+
+
+/* Tab labels stay in the same position throughout a session. */
+.sdb-panel, .panel-scroll, .panel-scroll > .viewport, .panel-body, .about-surface,
+.workspace-nav > .tab-content-area, .workspace-nav .tab-header-background {
+    -fx-background-color: -sdb-canvas;
+}
+/* Four fixed destinations share the width from the first layout, including during resize. */
+.workspace-nav { -fx-padding: 0; }
+.workspace-nav > .tab-header-area { -fx-padding: 0; }
+.workspace-nav > .tab-header-area > .headers-region { -fx-translate-x: 8; }
+.workspace-nav > .tab-header-area > .control-buttons-tab { -fx-pref-width: 0; }
+.workspace-nav .tab {
+    -fx-background-color: -sdb-header;
+    -fx-padding: 8 0;
+    -fx-border-width: 0 0 3 0;
+    -fx-border-color: transparent;
+    -fx-background-radius: 0;
     -fx-cursor: hand;
-    -fx-alignment: center;
-    -fx-text-alignment: center;
-    -fx-text-fill: white;
 }
-
-/* Info colored dynamic button */
-.material-button-dynamic-info {
-    -fx-background-color: #2196F3;
-    -fx-effect: dropshadow(three-pass-box, rgba(33,150,243,0.3), 4, 0, 0, 2);
+.workspace-nav .tab-label { -fx-text-fill: -sdb-muted; -fx-font-size: 13px; }
+.workspace-nav .tab:hover { -fx-background-color: -sdb-secondary; }
+.workspace-nav .tab:selected {
+    -fx-background-color: -sdb-selected;
+    -fx-border-color: -sdb-focus;
 }
-
-.material-button-dynamic-info:hover {
-    -fx-background-color: #1976D2;
-    -fx-effect: dropshadow(three-pass-box, rgba(25,118,210,0.4), 6, 0, 0, 3);
+.workspace-nav .tab:selected .tab-label { -fx-text-fill: white; -fx-font-weight: bold; }
+.workspace-nav:focused .tab:selected .focus-indicator { -fx-border-color: -sdb-focus; }
+.workspace-nav .tab:disabled { -fx-opacity: 0.55; }
+.panel-scroll { -fx-padding: 0; }
+.workspace-nav > .tab-content-area { -fx-padding: 14 0 0; }
+.panel-body { -fx-padding: 0 2 6; }
+.form-card {
+    -fx-background-color: -sdb-header;
+    -fx-padding: 10;
+    -fx-background-radius: 5;
 }
-
-/* ==================== PREDEFINED BUTTON WIDTHS ==================== */
-
-.button-width-140 {
-    -fx-min-width: 140px;
-    -fx-pref-width: 140px;
-    -fx-max-width: 140px;
+.form-card .label, .footer-heading { -fx-text-fill: -sdb-ink; -fx-font-weight: bold; }
+.header-label { -fx-text-fill: white; -fx-font-weight: bold; }
+.header-label .text, .footer-heading .text, .form-card .label .text { -fx-font-size: 12px; }
+.panel-body .text-input, .sdb-dialog .text-input, .sdb-dialog .combo-box-base {
+    -fx-background-color: -sdb-input;
+    -fx-text-fill: -sdb-ink;
+    -fx-prompt-text-fill: -sdb-muted;
+    -fx-border-color: -sdb-line;
+    -fx-border-width: 1;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+    -fx-font-size: 13px;
+    -fx-padding: 6 8;
 }
-
-.button-width-160 {
-    -fx-min-width: 160px;
-    -fx-pref-width: 160px;
-    -fx-max-width: 160px;
+.panel-body .text-input:focused, .sdb-dialog .text-input:focused, .sdb-dialog .combo-box-base:focused {
+    -fx-border-color: -sdb-focus;
+    -fx-effect: dropshadow(gaussian, #9681cc, 2, 0.3, 0, 0);
 }
-
-.button-width-180 {
-    -fx-min-width: 180px;
-    -fx-pref-width: 180px;
-    -fx-max-width: 180px;
+.sdb-dialog .combo-box-base { -fx-padding: 0; }
+.sdb-dialog .text-area .content { -fx-background-color: -sdb-header; }
+.sdb-panel .button.primary-action, .sdb-panel .button.secondary-action,
+.sdb-dialog .button {
+    -fx-background-color: -sdb-secondary;
+    -fx-background-radius: 4;
+    -fx-text-fill: -sdb-ink;
+    -fx-font-weight: bold;
+    -fx-padding: 6 12;
+    -fx-cursor: hand;
 }
-
-/* ==================== DIALOG PANE STYLES ==================== */
-
-/* Material Design dialog pane */
-/* NOTE: Reverted to inline styles to prevent dialog sizing conflicts
-.material-dialog-pane {
-    -fx-background-color: white;
+.sdb-panel .button.primary-action, .sdb-dialog .button:default {
+    -fx-background-color: -sdb-primary;
+    -fx-text-fill: -sdb-on-primary;
+}
+.sdb-panel .account-links .button.secondary-action {
+    -fx-padding: 6 3;
+    -fx-graphic-text-gap: 3;
+}
+.website-link-icon {
+    -fx-fill: transparent;
+    -fx-stroke: -sdb-ink;
+    -fx-stroke-width: 1.5;
+    -fx-stroke-line-cap: round;
+}
+.sdb-panel .button.primary-action:hover, .sdb-dialog .button:default:hover { -fx-background-color: #f5f3ff; }
+.sdb-panel .secondary-action:hover { -fx-underline: true; }
+.sdb-panel .primary-action:focused, .sdb-panel .secondary-action:focused,
+.sdb-dialog .button:focused {
+    -fx-border-color: -sdb-focus;
+    -fx-border-radius: 4;
+    -fx-border-insets: -2;
+}
+.access-status { -fx-background-color: #16342f; -fx-padding: 8; -fx-background-radius: 5; }
+.access-message { -fx-fill: #a7edcd; -fx-font-size: 13px; -fx-font-weight: bold; }
+.access-status:read-only { -fx-background-color: #3d2e1d; }
+.access-icon { -fx-fill: #a7edcd; }
+.access-status:read-only .access-message, .access-status:read-only .access-icon { -fx-fill: #ffd596; }
+.activity-split {
+    -fx-background-color: -sdb-canvas;
+    -fx-padding: 0;
+}
+.activity-split > .split-pane-divider {
+    -fx-padding: 4;
+    -fx-background-color: -sdb-canvas, linear-gradient(to right, #38465b 0%, #38465b 42%, #9daec5 42%, #9daec5 58%, #38465b 58%, #38465b 100%);
+    -fx-background-insets: 0, 3 0;
+}
+.activity-split > .split-pane-divider:hover { -fx-background-color: -sdb-canvas, -sdb-focus; }
+.form-card .label.message-count { -fx-text-fill: -sdb-muted; -fx-font-weight: normal; }
+.activity-panel { -fx-padding: 4 1 0; }
+.footer-heading .text { -fx-font-size: 14px; }
+.button.copy-action {
+    -fx-background-color: -sdb-secondary;
+    -fx-background-radius: 4;
+    -fx-text-fill: -sdb-ink;
+    -fx-padding: 4 10;
+    -fx-cursor: hand;
+}
+.button.copy-action:hover { -fx-background-color: #45546c; }
+.button.copy-action:focused { -fx-border-color: -sdb-focus; -fx-border-radius: 4; }
+.activity-log {
+    -fx-text-fill: -sdb-ink;
+    -fx-highlight-fill: -sdb-primary;
+    -fx-highlight-text-fill: -sdb-on-primary;
+    -fx-background-color: -sdb-line, -sdb-input;
+    -fx-background-insets: 0, 1;
+    -fx-padding: 1;
+    -fx-font-size: 14px;
+}
+.activity-log:focused { -fx-background-color: -sdb-focus, -sdb-input; }
+.activity-log .content { -fx-padding: 6 8; }
+.activity-log .content, .survey-notes .content { -fx-background-color: -sdb-input; }
+.panel-body .survey-notes { -fx-padding: 1; }
+.sdb-panel .scroll-bar:vertical {
+    -fx-pref-width: 15;
+    -fx-padding: 1 2;
+    -fx-background-color: -sdb-canvas;
+}
+.sdb-panel .scroll-bar:vertical .track {
+    -fx-background-color: #28354a;
+    -fx-background-radius: 4;
+}
+.sdb-panel .scroll-bar:vertical .thumb {
+    -fx-background-color: #95a5bc;
+    -fx-background-insets: 1;
+    -fx-background-radius: 5;
+}
+.sdb-panel .scroll-bar:vertical .thumb:hover,
+.sdb-panel .scroll-bar:vertical .thumb:pressed { -fx-background-color: -sdb-focus; }
+.sdb-panel .scroll-bar:vertical .increment-arrow,
+.sdb-panel .scroll-bar:vertical .decrement-arrow { -fx-background-color: -sdb-muted; }
+.brand-row { -fx-padding: 0 8; }
+.version-label { -fx-text-fill: -sdb-muted; -fx-font-size: 11px; }
+.operation-status {
+    -fx-background-color: -sdb-header;
     -fx-background-radius: 8;
-    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 10, 0, 0, 4);
+    -fx-border-color: -sdb-line;
+    -fx-border-radius: 8;
+    -fx-padding: 14 16;
 }
-*/
+.operation-status .progress-indicator {
+    -fx-progress-color: -sdb-primary;
+    -fx-accent: -sdb-primary;
+    -fx-spin-enabled: true;
+    -fx-min-width: 80px;
+    -fx-pref-width: 80px;
+    -fx-max-width: 80px;
+    -fx-min-height: 80px;
+    -fx-pref-height: 80px;
+    -fx-max-height: 80px;
+}
+.operation-status .operation-label { -fx-text-fill: -sdb-ink; }
+.operation-status .operation-label .text { -fx-font-size: 14px; -fx-font-weight: bold; }
+
+.project-chevron { -fx-text-fill: -sdb-focus; -fx-font-size: 18px; }
+#surveyName { -fx-font-size: 18px; }
+.sdb-dialog .scroll-pane, .sdb-dialog .scroll-pane > .viewport, .sdb-dialog .text-area .content {
+    -fx-background-color: -sdb-input;
+}
+.sdb-dialog .combo-box-popup .list-view, .sdb-dialog .combo-box-popup .list-cell {
+    -fx-background-color: -sdb-header; -fx-text-fill: -sdb-ink;
+}
+.sdb-dialog .combo-box-popup .list-cell:filled:hover, .sdb-dialog .combo-box-popup .list-cell:filled:selected {
+    -fx-background-color: -sdb-selected;
+}
+
+/* Dialogs share the panel's reading order and action colors. */
+.sdb-dialog { -fx-background-color: -sdb-header; -fx-padding: 0; }
+.sdb-dialog > .header-panel { -fx-background-color: -sdb-header; -fx-padding: 12 20; }
+.sdb-dialog > .header-panel .label { -fx-text-fill: white; -fx-font-size: 17px; -fx-font-weight: bold; }
+.sdb-dialog .label { -fx-text-fill: -sdb-ink; }
+.dialog-content { -fx-padding: 18 20; -fx-spacing: 10; }
+.sdb-dialog .dialog-title { -fx-font-size: 18px; -fx-font-weight: bold; -fx-wrap-text: true; }
+.dialog-message, .material-dialog-message { -fx-font-size: 14px; -fx-line-spacing: 2; -fx-wrap-text: true; }
+.sdb-dialog .dialog-warning {
+    -fx-text-fill: #ffd596; -fx-background-color: #3d2e1d; -fx-padding: 10;
+    -fx-font-weight: bold; -fx-wrap-text: true; -fx-background-radius: 4;
+}
+.sdb-dialog > .button-bar > .container {
+    -fx-padding: 10 18; -fx-background-color: -sdb-canvas;
+    -fx-border-color: -sdb-line; -fx-border-width: 1 0 0 0;
+}
+.sdb-dialog .button.dialog-action, .sdb-dialog .button.dialog-action:default {
+    -fx-background-color: -sdb-action; -fx-text-fill: white;
+}
+.sdb-dialog .button.dialog-action:hover { -fx-background-color: -sdb-action-hover; }
+.sdb-dialog .button.dialog-action:primary { -fx-text-fill: -sdb-on-primary; }
+.sdb-dialog .button.dialog-action:secondary { -fx-text-fill: -sdb-ink; }
+.sdb-dialog .button.dialog-action:focused { -fx-border-color: -sdb-action-outline; }
+.tooltip-base {
+    -fx-background-color: -sdb-header; -fx-text-fill: white; -fx-background-radius: 5;
+    -fx-padding: 10 16; -fx-font-size: 14px; -fx-font-weight: bold;
+    -fx-effect: dropshadow(gaussian, rgba(18,42,48,0.2), 6, 0, 0, 2);
+}
+.sdb-dialog .success-message { -fx-text-fill: #a7edcd; -fx-font-size: 20px; -fx-font-weight: bold; }
+.tooltip-success { -fx-background-color: #28634e; }
+.tooltip-error { -fx-background-color: #943b38; }
+.tooltip-warning { -fx-background-color: #805315; }
