@@ -186,7 +186,11 @@ public class SpeleoDBPlugin implements DataServerPlugin {
 
     @Override
     public Node getUINode() {
-        return loadUIWithSharedController();
+        Parent content = loadUIWithSharedController();
+        if (content != null) {
+            EmbeddedSidebar.preserveWidth(content);
+        }
+        return content;
     }
 
     @Override
